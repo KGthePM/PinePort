@@ -45,7 +45,7 @@ except ImportError:
 # Windows keeps the same filenames under %APPDATA%\pineports\; Linux keeps
 # ~/.config/ as before. One base dir, computed once.
 IS_WIN = sys.platform == "win32"
-VERSION = "0.11.1"
+VERSION = "0.12.0"
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 WINDOWS_MANAGER = os.path.join(ROOT_DIR, "windows", "pineports.ps1")
 
@@ -1205,7 +1205,9 @@ saucer:{bg:'#0c0716',fg:'#ecf6e4',dim:'#9a8fb5',line:'#2b2145',accent:'#8dff5a',
 molten:{bg:'#1a0814',fg:'#f6e3d6',dim:'#a98a9c',line:'#3d1a30',accent:'#ff8a3d',kill:'#ff3f8e',killbg:'#3a0c22',barbg:'#2a0f20',warn:'#ffd25a',warnbg:'#3a2a10',
  _fx:'wax',_bar:'#1a0814',_dot:'radial-gradient(circle at 34% 68%,#ff8a3d 0 27%,transparent 30%),radial-gradient(circle at 66% 32%,#ff3f8e 0 20%,transparent 23%),#2a0f20'},
 felt:{bg:'#0c3a25',fg:'#f3ead3',dim:'#9fbba6',line:'#1f5a3c',accent:'#d9b45a',kill:'#e0524a',killbg:'#3a1512',barbg:'#082b1a',warn:'#f0d58a',warnbg:'#3a3212',
- _fx:'felt',_bar:'#0c3a25',_dot:'radial-gradient(circle,#c8332b 0 15%,transparent 19%),linear-gradient(#f3ead3,#f3ead3) 50%/44% 62% no-repeat,#0f4a2e'}};
+ _fx:'felt',_bar:'#0c3a25',_dot:'radial-gradient(circle,#c8332b 0 15%,transparent 19%),linear-gradient(#f3ead3,#f3ead3) 50%/44% 62% no-repeat,#0f4a2e'},
+alpine:{bg:'#0d1522',fg:'#eef4fb',dim:'#7d8fa6',line:'#22334c',accent:'#ffb35c',kill:'#e57373',killbg:'#33222a',barbg:'#16233a',warn:'#e0b34d',warnbg:'#4a3a1e',
+ _fx:'snow',_bar:'#0d1522',_dot:'linear-gradient(#eef4fb 0 30%,#5b7ba6 30% 55%,#1d3a2a 55%)'}};
 /* _keys aren't colors: _fx turns on an effect skin (FX_CSS), _bar tints the
    phone's browser bar instead of bg, _dot styles the picker swatch */
 /* auto follows the OS light/dark setting */
@@ -1695,7 +1697,7 @@ html[data-fx=flap] body{box-sizing:border-box;margin:1.2rem auto 2rem;padding:1r
 border:6px solid #2b2c30;box-shadow:inset 0 0 0 1px #000,0 10px 30px rgba(0,0,0,.5);text-transform:uppercase;font-weight:700}
 html[data-fx=flap] h1{font-size:0!important;color:#0b0b0b!important;margin:0 0 1rem;padding:.5rem .7rem;background:#ffc61a;
 display:flex;align-items:center;justify-content:space-between;gap:1rem}
-html[data-fx=flap] h1::before{content:'\\2708\\FE0E  PINEPORT';white-space:pre;font-size:1.25rem;letter-spacing:.12em}
+html[data-fx=flap] h1::before{content:'\\2708\FE0E  PINEPORT';white-space:pre;font-size:1.25rem;letter-spacing:.12em}
 html[data-fx=flap] h1::after{content:'DEPARTURES\\A' attr(data-host);white-space:pre;text-align:right;line-height:1.3;font-size:.65rem;letter-spacing:.2em}
 html[data-fx=flap] table{border-collapse:separate;border-spacing:4px;font-size:.9rem;table-layout:fixed}
 html[data-fx=flap] th:nth-child(2),html[data-fx=flap] th:nth-child(4){width:6.5rem}
@@ -1760,7 +1762,7 @@ animation:spinup .9s steps(1) both}
 html[data-fx=rust] h1{font-size:0!important;margin:0 0 1.1rem;padding:.6rem .8rem 1rem;border:1px solid #4a2416;
 display:flex;align-items:center;justify-content:space-between;gap:1rem;
 background:var(--hazard) bottom/100% .4rem no-repeat,var(--noise),linear-gradient(#3a1a10,#22100a)}
-html[data-fx=rust] h1::before{content:'\\2622\\FE0E  PINEPORT';white-space:pre;font-size:1.3rem;font-weight:900;letter-spacing:.18em;
+html[data-fx=rust] h1::before{content:'\\2622\FE0E  PINEPORT';white-space:pre;font-size:1.3rem;font-weight:900;letter-spacing:.18em;
 color:transparent;background:var(--noise),#e07040;-webkit-background-clip:text;background-clip:text}
 html[data-fx=rust] h1::after{content:'WASTELAND\\A' attr(data-host);white-space:pre;text-align:right;line-height:1.3;
 font-size:.62rem;letter-spacing:.22em;color:var(--dim)}
@@ -1772,7 +1774,7 @@ html[data-fx=rust] td{border-bottom:1px dashed var(--line);letter-spacing:.05em}
 html[data-fx=rust] tr:hover td{background:rgba(208,100,58,.07)}
 html[data-fx=rust] a{text-decoration:none;border-bottom:1px dotted}
 html[data-fx=rust] .badge{font-size:0;background:none;padding:0;border-radius:0}
-html[data-fx=rust] .badge::after{content:'\\2622\\FE0E SIGNAL';font-size:.68rem;font-weight:700;letter-spacing:.1em;color:#9cff3a;margin-left:.4em;
+html[data-fx=rust] .badge::after{content:'\\2622\FE0E SIGNAL';font-size:.68rem;font-weight:700;letter-spacing:.1em;color:#9cff3a;margin-left:.4em;
 text-shadow:0 0 6px rgba(156,255,58,.7);animation:pulse 2.4s ease-in-out var(--ph,0s) infinite}
 html[data-fx=rust] button{border-radius:0;font-weight:700;letter-spacing:.1em;text-transform:uppercase}
 html[data-fx=rust] button[data-p]{font-size:0;padding:.25rem .6rem;border-width:2px}
@@ -1792,7 +1794,7 @@ html[data-fx=rust] body:has(#pin) button{font-size:0;background:var(--killbg);bo
 html[data-fx=rust] body:has(#pin) button::after{content:'ENTER';font-size:.9rem;color:var(--accent)}
 @media (max-width:600px){html[data-fx=rust] body{margin:.5rem;padding:1.2rem .8rem 1rem}
 html[data-fx=rust] h1::before{font-size:1rem;letter-spacing:.1em}html[data-fx=rust] td,html[data-fx=rust] th{padding:.4rem .35rem}
-html[data-fx=rust] .badge::after{content:'\\2622\\FE0E';font-size:.85rem}
+html[data-fx=rust] .badge::after{content:'\\2622\FE0E';font-size:.85rem}
 html[data-fx=rust] button[data-p]{padding:.15rem .4rem}html[data-fx=rust] button[data-p]::after{content:'\\2715';font-size:.9rem}}
 /* Tetromino: the page is a Tetris well. Gray block frame, faint grid, pixel
    font (Press Start 2P, OFL, ASCII subset embedded below). Each row shows a
@@ -2108,6 +2110,176 @@ html[data-fx=wax] button[data-p]{padding:.3rem .55rem}html[data-fx=wax] button[d
 80%{opacity:.9;transform:translateY(25%) scaleY(.55);border-radius:.4rem .4rem 1.2rem 1.2rem}100%{opacity:0;transform:translateY(60%) scaleY(.2)}}
 @keyframes wax-drip{0%,45%{opacity:0;transform:none}55%{opacity:1;transform:none}100%{opacity:0;transform:translateY(2.4rem) scale(.6,1.2)}}
 @keyframes wax-name{0%,15%{opacity:0}25%,50%{opacity:1;transform:none}85%,100%{opacity:0;transform:translateY(.5rem) scaleY(1.9)}}
+/* Alpine: a ski village at twilight. Dusk gradient sky over layered mountain
+   silhouettes, a dark pine ridge, and warm lodge windows glowing along the
+   bottom edge. Three parallax snow layers drift on compositor-only transforms
+   (translate3d) so nothing repaints between polls; flakes are pure CSS
+   box-shadows on three pseudo-elements. A cable car gondola rides a thin lift
+   cable across the sky on a slow loop. Ski trails (dashed white lines) thread
+   the nearest slope. All animation on ::before/::after of <html>, so table
+   cells are never transformed. Kill reads CLOSE LIFT, the NEW badge is a
+   lift ticket. */
+html[data-fx=snow]{background-color:#0d1522;min-height:100%;background-image:
+linear-gradient(180deg,#050912 0%,#0d1522 34%,#1c2c47 62%,#2b3d5e 78%,#0d1522 100%)}
+html[data-fx=snow]::before{content:'';position:fixed;left:0;right:0;top:0;height:46vh;
+pointer-events:none;z-index:0;
+background:
+radial-gradient(2px 2px at 12% 18%,rgba(238,244,251,.9) 40%,transparent 60%),
+radial-gradient(1.5px 1.5px at 31% 9%,rgba(238,244,251,.7) 40%,transparent 60%),
+radial-gradient(2px 2px at 47% 24%,rgba(238,244,251,.8) 40%,transparent 60%),
+radial-gradient(1.5px 1.5px at 63% 7%,rgba(238,244,251,.65) 40%,transparent 60%),
+radial-gradient(2.5px 2.5px at 78% 20%,rgba(238,244,251,.85) 40%,transparent 60%),
+radial-gradient(1.5px 1.5px at 88% 12%,rgba(238,244,251,.6) 40%,transparent 60%),
+radial-gradient(2px 2px at 22% 33%,rgba(238,244,251,.5) 40%,transparent 60%),
+radial-gradient(1.5px 1.5px at 55% 38%,rgba(238,244,251,.45) 40%,transparent 60%);
+animation:twinkle 6s ease-in-out infinite alternate}
+/* terrain: flat-color divs clipped by %-based polygons, so the scene scales
+   with the viewport. Far ridge, near peak with a snowcap, groomed trails,
+   a pine ridge, and a lodge row with warm windows — painted back to front. */
+html[data-fx=snow] :is(.ridge,.peak,.trails,.village,.lodges){position:fixed;left:0;right:0;bottom:0;pointer-events:none}
+html[data-fx=snow] .ridge{height:30vh;z-index:0;background:#16223a;
+clip-path:polygon(0 45%,12% 25%,25% 48%,40% 28%,55% 50%,70% 32%,85% 52%,100% 38%,100% 100%,0 100%)}
+html[data-fx=snow] .peak{height:42vh;z-index:0;background:#31456b;
+clip-path:polygon(0 100%,30% 18%,48% 45%,62% 30%,100% 100%)}
+html[data-fx=snow] .peak::before{content:'';position:absolute;inset:0;background:#eef4fb;
+clip-path:polygon(23% 34%,30% 18%,38% 36%,34% 35%,30% 27%,27% 35%)}
+html[data-fx=snow] .trails{height:42vh;z-index:0}
+html[data-fx=snow] .trails i{position:absolute;inset:0;background:rgba(238,244,251,.28)}
+html[data-fx=snow] .trails i:first-child{clip-path:polygon(29.4% 19%,30.6% 19%,6% 93%,3.4% 93%)}
+html[data-fx=snow] .trails i:last-child{clip-path:polygon(61.4% 31%,62.6% 31%,84% 93%,81.4% 93%)}
+html[data-fx=snow] .village{height:16vh;z-index:1;background:#1d3a2a;
+clip-path:polygon(0 100%,1.5% 100%,4% 28%,6.5% 100%,9% 100%,9% 100%,11.5% 100%,9% 100%,
+6.5% 100%,11.5% 100%,9% 20%,6.5% 100%,13% 100%,15% 30%,17% 100%,19% 100%,21% 22%,23% 100%,
+25% 100%,27% 32%,29% 100%,31% 100%,33% 24%,35% 100%,37% 100%,39% 30%,41% 100%,43% 100%,
+45% 20%,47% 100%,49% 100%,51% 28%,53% 100%,55% 100%,57% 22%,59% 100%,61% 100%,63% 30%,
+65% 100%,67% 100%,69% 24%,71% 100%,73% 100%,75% 30%,77% 100%,79% 100%,81% 20%,83% 100%,
+85% 100%,87% 28%,89% 100%,91% 100%,93% 24%,95% 100%,97% 100%,100% 100%)}
+html[data-fx=snow] .lodges{height:11vh;z-index:2;background:#0a1018;
+clip-path:polygon(12% 100%,12% 45%,21% 45%,21% 100%,46% 100%,46% 30%,58% 30%,58% 100%,
+78% 100%,78% 40%,88% 40%,88% 100%)}
+html[data-fx=snow] .lodges::after{content:'';position:absolute;inset:0;background:
+radial-gradient(circle .45vw at 14% 62%,rgba(255,179,92,.95) 99%,transparent),
+radial-gradient(circle .45vw at 17.5% 62%,rgba(255,179,92,.95) 99%,transparent),
+radial-gradient(circle .5vw at 48.5% 46%,rgba(255,179,92,.95) 99%,transparent),
+radial-gradient(circle .5vw at 52.5% 46%,rgba(255,179,92,.95) 99%,transparent),
+radial-gradient(circle .5vw at 56% 46%,rgba(255,179,92,.95) 99%,transparent),
+radial-gradient(circle .5vw at 48.5% 68%,rgba(255,179,92,.85) 99%,transparent),
+radial-gradient(circle .5vw at 52.5% 68%,rgba(255,179,92,.85) 99%,transparent),
+radial-gradient(circle .5vw at 56% 68%,rgba(255,179,92,.85) 99%,transparent),
+radial-gradient(circle .45vw at 80.5% 58%,rgba(255,179,92,.95) 99%,transparent),
+radial-gradient(circle .45vw at 84% 58%,rgba(255,179,92,.95) 99%,transparent),
+radial-gradient(circle .45vw at 86.5% 58%,rgba(255,179,92,.85) 99%,transparent)}
+/* falling snow: three parallax layers; each box-shadow pattern spans the full
+   viewport height and is duplicated 100vh up, so the 100vh fall loops with no
+   gap — every flake leaves the bottom exactly as its twin enters the top. */
+html[data-fx=snow] .flakes{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:1}
+html[data-fx=snow] .flakes i{position:absolute;top:-2vh;left:0;width:100%;height:0;display:block}
+html[data-fx=snow] .flakes i::before,html[data-fx=snow] .flakes i::after{content:'';position:absolute;border-radius:50%;
+background:transparent;color:#eef4fb}
+html[data-fx=snow] .flakes i:nth-child(1){animation:snow-fall 15s linear infinite;opacity:.5}
+html[data-fx=snow] .flakes i:nth-child(1)::before{width:.18rem;height:.18rem;box-shadow:
+3vw 12vh,14vw 34vh,26vw 5vh,38vw 62vh,49vw 84vh,61vw 21vh,72vw 53vh,84vw 5vh,95vw 77vh,8vw 96vh,
+3vw -88vh,14vw -66vh,26vw -95vh,38vw -38vh,49vw -16vh,61vw -79vh,72vw -47vh,84vw -95vh,95vw -23vh,8vw -4vh}
+html[data-fx=snow] .flakes i:nth-child(1)::after{width:.14rem;height:.14rem;box-shadow:
+6vw 45vh,19vw 12vh,31vw 76vh,44vw 33vh,54vw 91vh,67vw 25vh,78vw 66vh,90vw 8vh,12vw 57vh,42vw 85vh,70vw 3vh,86vw 42vh,
+6vw -55vh,19vw -88vh,31vw -24vh,44vw -67vh,54vw -9vh,67vw -75vh,78vw -34vh,90vw -92vh,12vw -43vh,42vw -15vh,70vw -97vh,86vw -58vh;
+animation:snow-sway 4s ease-in-out infinite alternate}
+html[data-fx=snow] .flakes i:nth-child(2){animation:snow-fall 10s linear infinite;opacity:.75}
+html[data-fx=snow] .flakes i:nth-child(2)::before{width:.24rem;height:.24rem;box-shadow:
+4vw 8vh,17vw 51vh,29vw 23vh,41vw 75vh,53vw 92vh,65vw 37vh,76vw 61vh,88vw 14vh,97vw 45vh,10vw 83vh,36vw 3vh,60vw 69vh,
+4vw -92vh,17vw -49vh,29vw -77vh,41vw -25vh,53vw -8vh,65vw -63vh,76vw -39vh,88vw -86vh,97vw -55vh,10vw -17vh,36vw -97vh,60vw -31vh}
+html[data-fx=snow] .flakes i:nth-child(2)::after{width:.2rem;height:.2rem;box-shadow:
+9vw 28vh,22vw 64vh,34vw 41vh,47vw 87vh,58vw 16vh,71vw 52vh,82vw 3vh,93vw 74vh,15vw 36vh,45vw 95vh,68vw 11vh,89vw 58vh,
+9vw -72vh,22vw -36vh,34vw -59vh,47vw -13vh,58vw -84vh,71vw -48vh,82vw -97vh,93vw -26vh,15vw -64vh,45vw -5vh,68vw -89vh,89vw -42vh;
+animation:snow-sway 5.5s ease-in-out infinite alternate}
+html[data-fx=snow] .flakes i:nth-child(3){animation:snow-fall 7s linear infinite}
+html[data-fx=snow] .flakes i:nth-child(3)::before{width:.3rem;height:.3rem;box-shadow:
+2vw 32vh,13vw 71vh,25vw 9vh,37vw 55vh,48vw 18vh,59vw 88vh,70vw 44vh,81vw 5vh,92vw 63vh,6vw 25vh,28vw 93vh,52vw 37vh,75vw 79vh,96vw 51vh,
+2vw -68vh,13vw -29vh,25vw -91vh,37vw -45vh,48vw -82vh,59vw -12vh,70vw -56vh,81vw -95vh,92vw -37vh,6vw -75vh,28vw -7vh,52vw -63vh,75vw -21vh,96vw -49vh}
+html[data-fx=snow] .flakes i:nth-child(3)::after{width:.26rem;height:.26rem;box-shadow:
+7vw 47vh,20vw 6vh,32vw 68vh,45vw 29vh,56vw 84vh,69vw 15vh,79vw 58vh,91vw 93vh,11vw 39vh,40vw 3vh,64vw 74vh,87vw 21vh,
+7vw -53vh,20vw -94vh,32vw -32vh,45vw -71vh,56vw -16vh,69vw -85vh,79vw -42vh,91vw -7vh,11vw -61vh,40vw -97vh,64vw -26vh,87vw -79vh;
+animation:snow-sway 3.5s ease-in-out infinite alternate}
+/* gondola: a cable strung across the upper sky, car riding it on a slow loop */
+html[data-fx=snow] .gondola{position:fixed;left:0;right:0;top:9vh;height:2px;z-index:1;pointer-events:none;
+background:linear-gradient(90deg,transparent,rgba(125,143,166,.5) 6%,rgba(125,143,166,.5) 94%,transparent)}
+html[data-fx=snow] .gondola::before{content:'';position:absolute;top:1px;left:0;width:1.4rem;height:1.2rem;
+background:linear-gradient(#1d2836,#131c2b);border:1px solid rgba(125,143,166,.7);border-radius:.18rem;
+box-shadow:0 -2px 0 rgba(125,143,166,.7);animation:snow-ride 46s linear infinite}
+html[data-fx=snow] .gondola::after{content:'';position:absolute;top:1px;left:0;width:1.1rem;height:.5rem;
+background:rgba(255,179,92,.75);border-radius:.12rem;animation:snow-ride 46s linear infinite}
+@keyframes snow-fall{to{transform:translate3d(0,100vh,0)}}
+@keyframes snow-sway{from{transform:translate3d(-.6rem,0,0)}to{transform:translate3d(.6rem,0,0)}}
+@keyframes snow-ride{from{transform:translate3d(-4rem,0,0)}to{transform:translate3d(100vw,0,0)}}
+html[data-fx=snow] h1{font-size:0!important;color:#0d1522!important;margin:0 0 1.1rem;padding:.7rem .9rem;
+border:1px solid #22334c;border-radius:10px;display:flex;align-items:center;justify-content:space-between;gap:1rem;
+background:linear-gradient(180deg,rgba(238,244,251,.14),rgba(238,244,251,.05)),rgba(13,21,34,.6);
+box-shadow:inset 0 1px 0 rgba(238,244,251,.25)}
+html[data-fx=snow] h1::before{content:'\\26C4\\FE0E  PinePorts';white-space:pre;font-size:1.35rem;font-weight:800;
+color:transparent;background:linear-gradient(#ffffff,#bcd2ea 60%,#8fb0d4);-webkit-background-clip:text;background-clip:text;
+filter:drop-shadow(0 1px 2px rgba(5,9,18,.6))}
+html[data-fx=snow] h1::after{content:'ALPINE VILLAGE\\A' attr(data-host);white-space:pre;text-align:right;line-height:1.3;
+font-size:.62rem;letter-spacing:.22em;color:var(--dim);text-transform:uppercase}
+html[data-fx=snow] th{font-size:0;border-bottom:2px solid #22334c}
+html[data-fx=snow] th::after{content:'LIFT';font-size:.72rem;font-weight:700;letter-spacing:.2em;color:var(--dim);text-transform:uppercase}
+html[data-fx=snow] th:nth-child(2)::after{content:'MEM'}html[data-fx=snow] th:nth-child(3)::after{content:'CABIN'}
+html[data-fx=snow] th:nth-child(4)::after{content:'SNOW REPORT'}
+html[data-fx=snow] td{border-bottom:1px solid rgba(34,51,76,.7)}
+html[data-fx=snow] tbody tr:hover td{background:rgba(238,244,251,.05)}
+html[data-fx=snow] a{color:#bcd2ea;text-decoration:none;border-bottom:1px dotted #5b7ba6}
+html[data-fx=snow] :is(#stats,.card,table,#tpanel,#spanel){background:rgba(9,15,26,.72);border:1px solid #22334c;border-radius:10px;
+box-shadow:inset 0 1px 0 rgba(238,244,251,.12),0 8px 22px rgba(5,9,18,.45);backdrop-filter:blur(4px)}
+html[data-fx=snow] #stats b{color:var(--accent)}
+html[data-fx=snow] .meter{border-radius:4px;background:rgba(5,9,18,.6);box-shadow:inset 0 1px 2px rgba(0,0,0,.5)}
+html[data-fx=snow] .meter i{border-radius:4px;color:#7ea8d8;background:linear-gradient(rgba(255,255,255,.35),transparent 40%,transparent 70%,rgba(5,9,18,.35)),currentColor}
+html[data-fx=snow] .warn i{color:var(--warn)}html[data-fx=snow] .crit i{color:var(--kill)}
+html[data-fx=snow] :is(#theme button,#schip){background:rgba(9,15,26,.72);border-color:#22334c;color:var(--fg)}
+html[data-fx=snow] :is(#theme button:hover,#schip:hover,#schip[aria-expanded=true]){background:rgba(34,51,76,.55)}
+html[data-fx=snow] #tpanel button.sel{background:rgba(255,179,92,.14)}
+html[data-fx=snow] :is(h2,#tpanel h3){letter-spacing:.12em;text-transform:uppercase;color:#bcd2ea}
+html[data-fx=snow] .badge{font-size:0;background:none;padding:0;margin-left:.4rem;border-radius:2px;white-space:nowrap;vertical-align:.12rem}
+html[data-fx=snow] .badge::before{content:'LIFT TICKET';display:inline-block;font-size:.56rem;font-weight:700;letter-spacing:.1em;
+color:#0d1522;background:linear-gradient(100deg,#ffb35c,#ffd9a3 45%,#ffb35c);padding:.18rem .45rem .24rem;
+border-radius:2px;box-shadow:0 1px 3px rgba(5,9,18,.5);position:relative}
+html[data-fx=snow] .badge::after{content:'';position:absolute;width:.16rem;height:.4rem;margin-top:-.2rem;
+background:rgba(13,21,34,.45);left:calc(50% - .08rem)}
+html[data-fx=snow] button{border-radius:8px;font-weight:700;-webkit-tap-highlight-color:transparent}
+html[data-fx=snow] button[data-p]{font-size:0;padding:.3rem .6rem;border:1px solid rgba(229,115,115,.5);color:#f3c6c6;
+background:rgba(51,34,42,.8);letter-spacing:.08em;transition:border-color .15s}
+html[data-fx=snow] button[data-p]::after{content:'CLOSE LIFT';font-size:.64rem}
+html[data-fx=snow] button[data-p]:hover,html[data-fx=snow] button[data-p]:active{border-color:var(--kill);background:#3a1a24}
+html[data-fx=snow] #msg{color:var(--dim);font-size:.76rem;font-style:italic}
+html[data-fx=snow] body{position:relative;z-index:2}
+html[data-fx=snow] body:has(#pin){margin:0;min-height:100vh}
+html[data-fx=snow] body:has(#pin) h1{align-items:center}
+html[data-fx=snow] body:has(#pin) h1::after{content:'LIFTS CLOSED\\A' attr(data-host);text-align:center}
+html[data-fx=snow] #pin{border-radius:8px;border-color:#22334c;background:rgba(9,15,26,.8);color:var(--accent);font-weight:700;outline:none}
+html[data-fx=snow] #pin:focus{border-color:var(--accent);box-shadow:0 0 10px rgba(255,179,92,.4)}
+html[data-fx=snow] body:has(#pin) button{font-size:0;border-radius:8px;background:rgba(255,179,92,.14);border-color:var(--accent)}
+html[data-fx=snow] body:has(#pin) button::after{content:'RIDE UP';font-size:.8rem;font-weight:700;letter-spacing:.1em;color:var(--accent)}
+@media (max-width:600px){html[data-fx=snow]::before{height:32vh}
+html[data-fx=snow] .ridge{height:20vh}html[data-fx=snow] .peak{height:28vh}
+html[data-fx=snow] .trails{height:28vh}
+html[data-fx=snow] .village{height:11vh}html[data-fx=snow] .lodges{height:8vh}
+html[data-fx=snow] .lodges::after{background:
+radial-gradient(circle 2.5px at 14% 62%,rgba(255,179,92,.95) 99%,transparent),
+radial-gradient(circle 2.5px at 17.5% 62%,rgba(255,179,92,.95) 99%,transparent),
+radial-gradient(circle 2.5px at 48.5% 46%,rgba(255,179,92,.95) 99%,transparent),
+radial-gradient(circle 2.5px at 52.5% 46%,rgba(255,179,92,.95) 99%,transparent),
+radial-gradient(circle 2.5px at 56% 46%,rgba(255,179,92,.95) 99%,transparent),
+radial-gradient(circle 2.5px at 48.5% 68%,rgba(255,179,92,.85) 99%,transparent),
+radial-gradient(circle 2.5px at 52.5% 68%,rgba(255,179,92,.85) 99%,transparent),
+radial-gradient(circle 2.5px at 56% 68%,rgba(255,179,92,.85) 99%,transparent),
+radial-gradient(circle 2.5px at 80.5% 58%,rgba(255,179,92,.95) 99%,transparent),
+radial-gradient(circle 2.5px at 84% 58%,rgba(255,179,92,.95) 99%,transparent),
+radial-gradient(circle 2.5px at 86.5% 58%,rgba(255,179,92,.85) 99%,transparent)}
+html[data-fx=snow] h1{margin-top:1.2rem}html[data-fx=snow] h1::before{font-size:1.1rem}
+html[data-fx=snow] table{font-size:.8rem}html[data-fx=snow] td{padding:.5rem .35rem}
+html[data-fx=snow] th{padding:.45rem .35rem;letter-spacing:.12em}
+html[data-fx=snow] .meter{width:4.5rem}
+html[data-fx=snow] .badge::after{display:none}
+html[data-fx=snow] button[data-p]{padding:.25rem .5rem}html[data-fx=snow] button[data-p]::after{font-size:.6rem}
+html[data-fx=snow] .gondola{top:6vh}}
 /* Felt: a card table. Green baize under an overhead lamp, gold rails, ivory
    serif type, a suit pip cycling down the names. No ambient motion. Meters
    are poker-chip stacks. New pids are dealt (.drop): a face-down card slides
@@ -2126,7 +2298,7 @@ html[data-fx=felt] h1{font-size:0!important;margin:1.4rem 0 1.1rem;display:flex;
 html[data-fx=felt] h1::before{content:'PinePorts';font:700 2.1rem/1.05 var(--serif);letter-spacing:.01em;
 background:linear-gradient(#fbecb4,#d9b45a 48%,#a5781f 52%,#e8c874);-webkit-background-clip:text;background-clip:text;color:transparent;
 filter:drop-shadow(0 2px 2px rgba(0,0,0,.45))}
-html[data-fx=felt] h1::after{content:'\\2660\\FE0E  ' attr(data-host) '  \\00B7  FOLDED ' attr(data-lines);white-space:pre;
+html[data-fx=felt] h1::after{content:'\\2660\FE0E  ' attr(data-host) '  \\00B7  FOLDED ' attr(data-lines);white-space:pre;
 font:600 .64rem/1.6 var(--serif);letter-spacing:.22em;color:var(--gold);opacity:.8}
 html[data-fx=felt] :is(#stats,.card,table,#tpanel,#spanel){background:var(--glass);border:1px solid var(--edge);border-radius:16px;
 box-shadow:inset 0 0 0 4px rgba(8,43,26,.5),inset 0 0 0 5px rgba(217,180,90,.16),0 10px 26px rgba(0,0,0,.35)}
@@ -2150,17 +2322,17 @@ html[data-fx=felt] .mem{white-space:nowrap;color:var(--dim)}
 html[data-fx=felt] tbody tr:hover td{background:rgba(243,234,211,.04)}
 html[data-fx=felt] a{color:var(--ivory);text-decoration:none;border-bottom:1px dotted var(--gold)}
 html[data-fx=felt] tbody tr:not(.clr) td:first-child::before{margin-right:.4rem;font-weight:400;color:var(--ivory)}
-html[data-fx=felt] tbody tr:nth-child(4n+1 of :not(.clr)) td:first-child::before{content:'\\2660\\FE0E'}
-html[data-fx=felt] tbody tr:nth-child(4n+2 of :not(.clr)) td:first-child::before{content:'\\2665\\FE0E';color:var(--kill)}
-html[data-fx=felt] tbody tr:nth-child(4n+3 of :not(.clr)) td:first-child::before{content:'\\2663\\FE0E'}
-html[data-fx=felt] tbody tr:nth-child(4n+4 of :not(.clr)) td:first-child::before{content:'\\2666\\FE0E';color:var(--kill)}
+html[data-fx=felt] tbody tr:nth-child(4n+1 of :not(.clr)) td:first-child::before{content:'\\2660\FE0E'}
+html[data-fx=felt] tbody tr:nth-child(4n+2 of :not(.clr)) td:first-child::before{content:'\\2665\FE0E';color:var(--kill)}
+html[data-fx=felt] tbody tr:nth-child(4n+3 of :not(.clr)) td:first-child::before{content:'\\2663\FE0E'}
+html[data-fx=felt] tbody tr:nth-child(4n+4 of :not(.clr)) td:first-child::before{content:'\\2666\FE0E';color:var(--kill)}
 html[data-fx=felt] tr.drop td{animation:felt-show 1s calc(min(var(--r),12)*90ms) both}
 html[data-fx=felt] tr.drop td:first-child{animation-name:felt-name}
 html[data-fx=felt] tr.drop td:first-child::after{content:'';position:absolute;left:-.2rem;top:50%;width:1.5rem;height:2.1rem;margin-top:-1.05rem;
 border-radius:.25rem;background:var(--back);box-shadow:inset 0 0 0 2px #9e2420,inset 0 0 0 3px var(--ivory),0 3px 6px rgba(0,0,0,.45);
 animation:felt-deal 1s ease-out calc(min(var(--r),12)*90ms) both}
 html[data-fx=felt] .badge{font-size:0;padding:0;margin-left:.35rem;background:none;vertical-align:.1rem;white-space:nowrap}
-html[data-fx=felt] .badge::before{content:'\\2666\\FE0E';display:inline-block;font:700 .62rem/1 var(--serif);color:#c8332b;
+html[data-fx=felt] .badge::before{content:'\\2666\FE0E';display:inline-block;font:700 .62rem/1 var(--serif);color:#c8332b;
 padding:.12rem .2rem .3rem;border-radius:2px;background:var(--ivory);box-shadow:0 1px 3px rgba(0,0,0,.5);transform:rotate(-6deg)}
 html[data-fx=felt] .badge::after{content:'NEW';margin-left:.25rem;font:700 .56rem/1 var(--serif);letter-spacing:.12em;color:var(--warn)}
 html[data-fx=felt] tr.drop .badge::before{animation:felt-flip .5s ease-out calc(min(var(--r),12)*90ms + .8s) both}
@@ -2178,7 +2350,7 @@ html[data-fx=felt] tr.clr div::after{background:var(--back);box-shadow:inset 0 0
 animation:felt-back 1.4s ease-in both}
 html[data-fx=felt] tr.clr span{position:absolute;z-index:1;left:1rem;top:0;line-height:var(--h);white-space:nowrap;font-weight:700;color:#1d1a14;
 animation:felt-face 1.4s both}
-html[data-fx=felt] tr.clr span::before{content:'\\2663\\FE0E  '}
+html[data-fx=felt] tr.clr span::before{content:'\\2663\FE0E  '}
 html[data-fx=felt] #msg{color:var(--dim);font-size:.78rem;font-style:italic}
 html[data-fx=felt] body:has(#pin){margin:0;min-height:100vh}
 html[data-fx=felt] body:has(#pin) h1{align-items:center;gap:.9rem;margin:0 0 1.6rem}
@@ -2225,7 +2397,7 @@ html[data-fx=felt] button[data-p]{padding:.3rem .5rem}html[data-fx=felt] button[
 @keyframes pulse{50%{opacity:.55}}
 @keyframes flap-top{to{transform:perspective(500px) rotateX(-90deg);filter:brightness(.5)}}
 @keyframes flap-bot{from{transform:perspective(500px) rotateX(90deg);filter:brightness(.5)}}
-@media (prefers-reduced-motion:reduce){html[data-fx] *,html[data-fx] *::before,html[data-fx] *::after,html[data-fx]::before,html[data-fx]::after{animation:none!important}html[data-fx=flap] .fl,html[data-fx=tet] .clr,html[data-fx=ufo] .clr,html[data-fx=ufo]::after,html[data-fx=wax] .clr,html[data-fx=felt] .clr,html[data-fx=felt] tr.drop td:first-child::after{display:none}html[data-fx=wax] .meter i{transition:none}}"""
+@media (prefers-reduced-motion:reduce){html[data-fx] *,html[data-fx] *::before,html[data-fx] *::after,html[data-fx]::before,html[data-fx]::after{animation:none!important}html[data-fx=flap] .fl,html[data-fx=tet] .clr,html[data-fx=ufo] .clr,html[data-fx=ufo]::after,html[data-fx=wax] .clr,html[data-fx=felt] .clr,html[data-fx=felt] tr.drop td:first-child::after,html[data-fx=snow] .flakes,html[data-fx=snow] .gondola{display:none}html[data-fx=wax] .meter i{transition:none}}"""
 
 # Press Start 2P by CodeMan38 (SIL OFL 1.1), subset to printable ASCII, woff2.
 # Tetromino's pixel font, embedded so the page needs no network.
@@ -2341,6 +2513,7 @@ html:not([data-fx]) #t{font-size:.8rem}
 #t td:nth-child(3){overflow-wrap:break-word}
 #t button[data-p]{box-sizing:border-box;max-width:100%;padding-left:.4rem;padding-right:.4rem}
 }</style></head><body>
+<div class=ridge aria-hidden=true></div><div class=peak aria-hidden=true></div><div class=trails aria-hidden=true><i></i><i></i></div><div class=village aria-hidden=true></div><div class=lodges aria-hidden=true></div><div class=flakes aria-hidden=true><i></i><i></i><i></i></div><div class=gondola aria-hidden=true></div>
 <h1 data-host="__HOST__" data-lines="0">PinePorts — what's running on __HOST__</h1>
 <div id=controls><div id=theme><button id=tchip aria-expanded=false aria-controls=tpanel><span class=sw></span><span class=tn></span><span class=car>▼</span></button>
 <div id=tpanel hidden></div></div><button id=schip aria-expanded=false aria-controls=spanel>⚙ settings</button></div>
@@ -2597,6 +2770,7 @@ button{background:var(--barbg);color:var(--accent);border:1px solid var(--accent
 padding:.5rem 1rem;cursor:pointer;font-family:inherit}
 #err{color:var(--kill);margin-top:.8rem;text-align:center}
 __FX__</style></head><body><div>
+<div class=ridge aria-hidden=true></div><div class=peak aria-hidden=true></div><div class=trails aria-hidden=true><i></i><i></i></div><div class=village aria-hidden=true></div><div class=lodges aria-hidden=true></div><div class=flakes aria-hidden=true><i></i><i></i><i></i></div><div class=gondola aria-hidden=true></div>
 <h1 data-host="__HOST__" style="font-size:1.1rem;color:var(--accent)">ports — __HOST__</h1>
 <form onsubmit="return go(event)"><input id=pin type=password inputmode=numeric
 maxlength=4 autofocus autocomplete=off><button>enter</button></form>
