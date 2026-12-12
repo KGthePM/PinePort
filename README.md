@@ -45,6 +45,23 @@ pineports-uninstall        # same, from anywhere (no repo clone needed)
 Optional: `~/.local/share/pineports/venv/bin/python -m pip install setproctitle`
 (nicer process name).
 
+## Update from the dashboard
+
+PinePort checks the `VERSION` file on GitHub’s `main` branch. When a newer
+version is available, an **Update to …** button appears below the system
+stats. Click it to install the update and restart PinePort. Your PIN, labels,
+and HTTPS certificates are kept; sign back in after the restart.
+
+Dashboard updates require Git. On Linux, use the systemd user service created
+by `install.sh`. On Windows, run PinePort from a Git checkout on `main`; the
+updater requires a clean checkout that can be fast-forwarded to GitHub `main`.
+
+**Settings → Automatic updates** is off by default. Turn it on to install
+updates whenever PinePort starts, even if nobody opens the dashboard. If the
+version check fails at startup, PinePort retries twice. On Windows, the
+switch sits below **Windows startup**; enable Windows startup as well if
+you want PinePort to launch and check for updates when you sign in.
+
 ## HTTPS and the local CA
 
 Port 6310 accepts **HTTPS only**. Plaintext `http://...:6310` connections fail;

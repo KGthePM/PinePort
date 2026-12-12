@@ -9,6 +9,8 @@ test_windows.py; Linux behavior by test_easywins.py / test_addon_path.py.
 Run: python3 test_crossplatform.py
 """
 import hashlib, http.client, importlib.machinery, importlib.util, json, os, ssl, subprocess, sys, tempfile, threading, unittest
+from contextlib import closing
+from io import BytesIO
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -39,6 +41,87 @@ class Versioning(unittest.TestCase):
         self.assertIn('#t td:first-child{overflow-wrap:break-word;word-break:normal}',
                       pp.PAGE)
         self.assertIn('#t th:nth-child(4){width:3.75rem}', pp.PAGE)
+
+
+class DashboardUpdates(unittest.TestCase):
+    def test_only_valid_newer_versions_are_offered_and_check_is_cached(self):
+        for body, available in [(b"0.13.2\n", None), (b"0.9.15", None),
+                                (b"0.13.10\r\n", "0.13.10"), (b"0.13.03", None),
+                                (b"<html>GitHub error</html>", None)]:
+            with self.subTest(body=body), mock.patch.object(pp, "VERSION", "0.13.2"), \
+                 mock.patch.object(pp, "update_supported", return_value=True), \
+                 mock.patch.object(pp, "urlopen", return_value=BytesIO(body)) as fetch:
+                updater = pp.DashboardUpdater()
+                self.assertEqual(updater.status()["available"], available)
+                self.assertEqual(updater.status()["available"], available)
+                fetch.assert_called_once_with(pp.UPDATE_VERSION_URL, timeout=5)
+
+    def test_offline_does_not_offer_an_update(self):
+        with mock.patch.object(pp, "update_supported", return_value=True), \
+             mock.patch.object(pp, "urlopen", side_effect=TimeoutError):
+            self.assertIsNone(pp.DashboardUpdater().status()["available"])
+
+    def test_only_advertised_version_can_start_and_parallel_attempt_is_rejected(self):
+        updater = pp.DashboardUpdater()
+        with mock.patch.object(pp, "update_supported", return_value=True), \
+             mock.patch.object(updater, "check", return_value="0.14.0"), \
+             mock.patch.object(pp.threading, "Thread") as thread:
+            with self.assertRaisesRegex(RuntimeError, "no longer available"):
+                updater.start("0.15.0")
+            updater.start("0.14.0")
+            with self.assertRaisesRegex(RuntimeError, "already in progress"):
+                updater.start("0.14.0")
+            thread.assert_called_once_with(target=updater.apply, args=("0.14.0",), daemon=True)
+            thread.return_value.start.assert_called_once()
+
+    def test_linux_does_not_install_when_latest_version_changes(self):
+        def commands(args, **_):
+            if args[:2] == ["git", "clone"]:
+                pp.Path(args[-1], "VERSION").write_text("0.15.0\n", encoding="ascii")
+
+        with mock.patch.object(pp, "IS_WIN", False), \
+             mock.patch.object(pp, "run_update_command", side_effect=commands) as run:
+            with self.assertRaisesRegex(RuntimeError, "GitHub version changed"):
+                pp.install_update("0.14.0")
+            self.assertEqual(run.call_count, 1)
+
+    def test_auto_update_defaults_off_and_persists_between_starts(self):
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(pp, "AUTO_UPDATE_FILE", os.path.join(td, "auto-update")), \
+             mock.patch.object(pp, "update_supported", return_value=True), \
+             mock.patch.object(pp, "urlopen", return_value=BytesIO(b"0.14.0\n")) as fetch, \
+             mock.patch.object(pp, "VERSION", "0.13.0"):
+            updater = pp.DashboardUpdater()
+            updater.update_on_startup()
+            fetch.assert_not_called()
+            updater.set_auto_update(True)
+            after_restart = pp.DashboardUpdater()
+            with mock.patch.object(after_restart, "_queue_update") as queue:
+                after_restart.update_on_startup()
+                queue.assert_called_once_with("0.14.0")
+            after_restart.set_auto_update(False)
+            pp.DashboardUpdater().update_on_startup()
+            fetch.assert_called_once()
+
+    def test_auto_update_retries_failed_boot_check_and_stops_if_current(self):
+        clock = 0
+
+        def sleep(seconds):
+            nonlocal clock
+            clock += seconds
+
+        with mock.patch.object(pp, "auto_update_enabled", return_value=True), \
+             mock.patch.object(pp, "update_supported", return_value=True), \
+             mock.patch.object(pp, "urlopen", side_effect=[TimeoutError, BytesIO(b"0.13.0\n")]) as fetch, \
+             mock.patch.object(pp.time, "monotonic", side_effect=lambda: clock), \
+             mock.patch.object(pp.time, "sleep", side_effect=sleep), \
+             mock.patch.object(pp, "VERSION", "0.13.0"):
+            updater = pp.DashboardUpdater()
+            with mock.patch.object(updater, "_queue_update") as queue:
+                updater.update_on_startup()
+            self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(clock, pp.UPDATE_RETRY_SECONDS)
+            queue.assert_not_called()
 
 
 class WinListeners(unittest.TestCase):
@@ -457,12 +540,65 @@ class HTTPS(unittest.TestCase):
                     server.server_close()
                     thread.join(timeout=5)
 
+    def test_update_routes_require_auth_and_json(self):
+        with tempfile.TemporaryDirectory() as td:
+            patches = self._tls_patches(td)
+            with patches[0], patches[1], patches[2], patches[3], \
+                 mock.patch.object(pp, "pin_hash", return_value="current"), \
+                 mock.patch.dict(pp.SESSIONS, {"session": "current"}), \
+                 mock.patch.object(pp, "update_supported", return_value=True), \
+                 mock.patch.object(pp, "UPDATER") as updater:
+                updater.status.return_value = {"available": "0.14.0", "updating": False}
+                server = pp.create_https_server(("127.0.0.1", 0))
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    context = ssl.create_default_context(cafile=pp.CA_CERT_FILE)
+                    with closing(http.client.HTTPSConnection(
+                            "localhost", server.server_address[1], context=context, timeout=10)) as conn:
+                        def request(method, headers=None, body=None, path="/api/update"):
+                            conn.request(method, path, body=body, headers=headers or {})
+                            response = conn.getresponse()
+                            return response.status, response.read()
+
+                        self.assertEqual(request("GET")[0], 403)
+                        self.assertEqual(request("POST")[0], 403)
+                        auth = {"Cookie": "ports_auth=session"}
+                        body = '{"version":"0.14.0"}'
+                        self.assertEqual(request("POST", auth, body)[0], 415)
+                        updater.start.assert_not_called()
+                        code, data = request("GET", auth)
+                        self.assertEqual(code, 200)
+                        self.assertEqual(json.loads(data)["available"], "0.14.0")
+                        self.assertEqual(request("POST", {
+                            **auth, "Content-Type": "application/json"}, body)[0], 202)
+                        updater.start.assert_called_once_with("0.14.0")
+
+                        path = "/api/settings/auto-update"
+                        toggle = '{"enabled":true}'
+                        self.assertEqual(request("POST", body=toggle, path=path)[0], 403)
+                        self.assertEqual(request("POST", auth, toggle, path)[0], 415)
+                        headers = {**auth, "Content-Type": "application/json"}
+                        self.assertEqual(request("POST", headers, '{"enabled":1}', path)[0], 400)
+                        updater.set_auto_update.assert_not_called()
+                        code, data = request("POST", headers, toggle, path)
+                        self.assertEqual(code, 200)
+                        self.assertTrue(json.loads(data)["auto_update"]["enabled"])
+                        updater.set_auto_update.assert_called_once_with(True)
+                finally:
+                    server.shutdown()
+                    server.server_close()
+                    thread.join(timeout=5)
+
 
 class WindowsStartupSettings(unittest.TestCase):
     def test_linux_snapshot_hides_startup(self):
-        with mock.patch.object(pp, "IS_WIN", False):
+        with mock.patch.object(pp, "IS_WIN", False), \
+             mock.patch.object(pp, "update_supported", return_value=True), \
+             mock.patch.object(pp, "auto_update_enabled", return_value=False):
             self.assertEqual(pp.settings_snapshot(), {
-                "windows": False, "startup": {"supported": False}})
+                "windows": False, "startup": {"supported": False},
+                "auto_update": {"supported": True, "enabled": False}})
 
     def test_windows_startup_invokes_manager_action(self):
         completed = mock.MagicMock(returncode=0, stdout='{"enabled":true}\n',
@@ -486,11 +622,14 @@ class WindowsStartupSettings(unittest.TestCase):
 
     def test_windows_snapshot_preserves_error(self):
         with mock.patch.object(pp, "IS_WIN", True), \
+             mock.patch.object(pp, "update_supported", return_value=True), \
+             mock.patch.object(pp, "auto_update_enabled", return_value=True), \
              mock.patch.object(pp, "windows_startup",
                                side_effect=pp.StartupError("unavailable")):
             self.assertEqual(pp.settings_snapshot(), {
                 "windows": True,
-                "startup": {"supported": False, "error": "unavailable"}})
+                "startup": {"supported": False, "error": "unavailable"},
+                "auto_update": {"supported": True, "enabled": True}})
 
 
 class NetStats(unittest.TestCase):

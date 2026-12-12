@@ -13,7 +13,11 @@ if sys.version_info < (3, 11):
 
 import base64, hashlib, ipaddress, json, os, re, secrets, shutil, signal, socket, ssl, subprocess, threading, time
 from datetime import datetime, timedelta, timezone
+from http.client import HTTPException
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.request import urlopen
 
 CRYPTOGRAPHY_MIN_VERSION = (50, 0, 2)
 _crypto_error = None
@@ -45,7 +49,7 @@ except ImportError:
 # Windows keeps the same filenames under %APPDATA%\pineports\; Linux keeps
 # ~/.config/ as before. One base dir, computed once.
 IS_WIN = sys.platform == "win32"
-VERSION = "0.12.0"
+VERSION = "0.13.0"
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 WINDOWS_MANAGER = os.path.join(ROOT_DIR, "windows", "pineports.ps1")
 
@@ -125,15 +129,199 @@ def windows_startup(action):
     return enabled
 
 def settings_snapshot():
-    if not IS_WIN:
-        return {"windows": False, "startup": {"supported": False}}
+    startup = {"supported": False}
+    if IS_WIN:
+        try:
+            startup = {"supported": True, "enabled": windows_startup("status")}
+        except StartupError as ex:
+            startup["error"] = str(ex)
+    return {"windows": IS_WIN, "startup": startup,
+            "auto_update": {"supported": update_supported(),
+                            "enabled": auto_update_enabled()}}
+
+# ---------- dashboard updates ----------
+UPDATE_REPO = "https://github.com/KGthePM/PinePort.git"
+UPDATE_VERSION_URL = "https://raw.githubusercontent.com/KGthePM/PinePort/main/VERSION"
+UPDATE_RETRY_SECONDS = 60
+AUTO_UPDATE_FILE = CONFIG_PATH("pineports-auto-update")
+
+
+def auto_update_enabled():
     try:
-        enabled = windows_startup("status")
-        return {"windows": True,
-                "startup": {"supported": True, "enabled": enabled}}
-    except StartupError as ex:
-        return {"windows": True,
-                "startup": {"supported": False, "error": str(ex)}}
+        with open(AUTO_UPDATE_FILE, "rb") as f:
+            return f.read(16) == b"true\n"
+    except OSError:
+        return False
+
+
+def version_parts(value):
+    number = r"(0|[1-9][0-9]{0,8})"
+    match = re.fullmatch(rf"{number}\.{number}\.{number}", value)
+    if not match:
+        raise ValueError("invalid PinePort version")
+    return tuple(map(int, match.groups()))
+
+
+def update_supported():
+    if not shutil.which("git"):
+        return False
+    if IS_WIN:
+        return (Path(ROOT_DIR, ".git").exists()
+                and Path(WINDOWS_MANAGER).is_file())
+    return (bool(os.environ.get("INVOCATION_ID"))
+            and Path(__file__).resolve() == (Path.home() / ".local/bin/pineports").resolve())
+
+
+def run_update_command(args, *, cwd=None, timeout=90):
+    result = subprocess.run(
+        args, cwd=cwd, timeout=timeout, stdin=subprocess.DEVNULL,
+        capture_output=True, text=True, errors="replace",
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "Never"})
+    if result.returncode:
+        detail = (result.stderr.strip() or result.stdout.strip())[-1500:]
+        raise RuntimeError(detail or f"{args[0]} exited with code {result.returncode}")
+    return result.stdout
+
+
+def install_update(version):
+    def verify_download(value):
+        if value.strip() != version:
+            raise RuntimeError("The GitHub version changed. Check for the update again.")
+
+    with TemporaryDirectory(prefix="pineports-update-") as directory:
+        source = Path(directory)
+        if not IS_WIN:
+            run_update_command(["git", "clone", "--depth=1", "--single-branch",
+                                "--branch", "main", UPDATE_REPO, str(source)])
+            verify_download((source / "VERSION").read_text(encoding="ascii"))
+            run_update_command(["bash", str(source / "install.sh"), "--update"],
+                               cwd=source, timeout=240)
+        else:
+            def git(*args):
+                return run_update_command(["git", *args], cwd=ROOT_DIR)
+
+            def check_checkout():
+                if git("branch", "--show-current").strip() != "main" or git(
+                        "status", "--porcelain", "--untracked-files=all").strip():
+                    raise RuntimeError("The Windows checkout must be on main and clean before updating.")
+                return git("rev-parse", "HEAD").strip()
+
+            previous = check_checkout()
+            # Use our own ref so a concurrent fetch cannot replace the target.
+            ref = f"refs/pineport-update/{secrets.token_hex(8)}"
+            try:
+                git("fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
+                    UPDATE_REPO, f"refs/heads/main:{ref}")
+                target = git("rev-parse", ref).strip()
+            finally:
+                git("update-ref", "-d", ref)
+            verify_download(git("show", f"{target}:VERSION"))
+            try:
+                git("merge-base", "--is-ancestor", previous, target)
+            except RuntimeError as ex:
+                raise RuntimeError("The Windows checkout cannot be fast-forwarded to GitHub main.") from ex
+            requirements = git("show", f"{target}:requirements.txt")
+            if requirements != git("show", f"{previous}:requirements.txt"):
+                requirements_file = source / "requirements.txt"
+                requirements_file.write_text(requirements, encoding="utf-8")
+                run_update_command([sys.executable, "-m", "pip", "install", "--no-input",
+                                    "-r", str(requirements_file)], timeout=180)
+            if check_checkout() != previous:
+                raise RuntimeError("The Windows checkout changed during the update. Try again.")
+            git("merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore", target)
+
+    if IS_WIN:
+        subprocess.Popen(
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+             "-File", WINDOWS_MANAGER, "restart"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW)
+    else:
+        run_update_command(["systemctl", "--user", "--no-block", "restart", "pineports"])
+
+
+class DashboardUpdater:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.check_after = 0
+        self.check_ok = False
+        self.available = None
+        self.running = False
+        self.error = ""
+        self.restart_deadline = 0
+
+    def check(self):
+        if not self.running and time.monotonic() >= self.check_after:
+            self.available = None
+            try:
+                with urlopen(UPDATE_VERSION_URL, timeout=5) as response:
+                    latest = response.read(65).decode("ascii").strip()
+                if version_parts(latest) > version_parts(VERSION):
+                    self.available = latest
+            except (OSError, ValueError, HTTPException):
+                self.check_ok = False
+                self.check_after = time.monotonic() + UPDATE_RETRY_SECONDS
+            else:
+                self.check_ok = True
+                self.check_after = time.monotonic() + 900
+        return self.available
+
+    def status(self):
+        with self.lock:
+            if self.restart_deadline and time.monotonic() >= self.restart_deadline:
+                self.running = False
+                self.restart_deadline = 0
+                self.error = "PinePort did not restart. Try again or restart it on the host."
+            available = self.check() if update_supported() else None
+            return {"available": available, "updating": self.running, "error": self.error}
+
+    def start(self, version):
+        with self.lock:
+            if not update_supported():
+                raise RuntimeError("Dashboard updates are unavailable for this installation.")
+            if self.running:
+                raise RuntimeError("An update is already in progress.")
+            if not isinstance(version, str) or version != self.check():
+                raise RuntimeError("That update is no longer available.")
+            self._queue_update(version)
+
+    def set_auto_update(self, enabled):
+        with self.lock:
+            _atomic_write(AUTO_UPDATE_FILE, b"true\n" if enabled else b"false\n")
+
+    def update_on_startup(self):
+        for delay in (0, UPDATE_RETRY_SECONDS, UPDATE_RETRY_SECONDS):
+            if delay:
+                time.sleep(delay)
+            with self.lock:
+                if self.running or not update_supported() or not auto_update_enabled():
+                    return
+                version = self.check()
+                if version:
+                    self._queue_update(version)
+                    return
+                if self.check_ok:
+                    return
+
+    def _queue_update(self, version):
+        threading.Thread(target=self.apply, args=(version,), daemon=True).start()
+        self.running = True
+        self.error = ""
+
+    def apply(self, version):
+        try:
+            install_update(version)
+        except (OSError, ValueError, subprocess.SubprocessError, RuntimeError) as ex:
+            with self.lock:
+                self.error = f"Update failed: {ex}"
+                self.running = False
+                self.check_after = 0
+        else:
+            with self.lock:
+                self.restart_deadline = time.monotonic() + 30
+
+
+UPDATER = DashboardUpdater()
 
 # ---------- add-ons ----------
 # An add-on is a CLI found on PATH that prints JSON. Found at startup -> its
@@ -2454,7 +2642,12 @@ button:hover{background:var(--kill);color:var(--bg)}
 /* stats bar */
 #stats{display:flex;flex-wrap:wrap;gap:.4rem 1.4rem;padding:.6rem .8rem;margin:0 0 1.2rem;
 border:1px solid var(--line);border-radius:6px;font-size:.85rem}
-#stats b{color:var(--accent);font-weight:normal}
+ #stats b{color:var(--accent);font-weight:normal}
+ #update{margin:-.55rem 0 1.2rem;font-size:.8rem}
+ #update button{background:var(--bg);color:var(--accent);border-color:var(--accent);padding:.4rem .65rem}
+ #update button:hover{background:var(--accent);color:var(--bg)}
+ #update button:disabled{opacity:.55;cursor:wait}
+ #update-status{margin-left:.55rem;color:var(--dim)}
 /* values get fixed-width slots (--w digits) so a longer reading doesn't rewrap the bar and shove the page */
 #stats b[style]{display:inline-block;min-width:calc(var(--w)*1ch + .2em);font-variant-numeric:tabular-nums}
 .meter{display:inline-block;width:5.5rem;height:.45rem;background:var(--barbg);
@@ -2479,8 +2672,8 @@ border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem .3rem .4re
 #tpanel button{border-radius:6px;min-height:2.3rem;width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #tpanel button.sel{border-color:var(--accent);color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 #spanel{margin:-.25rem 0 1.2rem;padding:.85rem;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
-#spanel[hidden],#startup-setting[hidden]{display:none}
-#startup-setting:not([hidden])+section{border-top:1px solid var(--line);margin-top:.9rem;padding-top:.9rem}
+ #spanel[hidden],#spanel section[hidden]{display:none}
+ #spanel section:not([hidden])~section:not([hidden]){border-top:1px solid var(--line);margin-top:.9rem;padding-top:.9rem}
 #spanel h2{font-size:.8rem;color:var(--accent);margin:0 0 .65rem}
 #spanel .srow{display:flex;align-items:center;justify-content:space-between;gap:.75rem}
 #spanel form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.6rem;align-items:end}
@@ -2519,12 +2712,15 @@ html:not([data-fx]) #t{font-size:.8rem}
 <div id=tpanel hidden></div></div><button id=schip aria-expanded=false aria-controls=spanel>⚙ settings</button></div>
 <div id=spanel hidden>
 <section id=startup-setting hidden><h2>Windows startup</h2><div class=srow><span id=startup-state></span><button id=startup-toggle type=button></button></div></section>
+<section id=auto-update-setting hidden><h2>Automatic updates</h2><div class=srow><span>Install updates when PinePort starts.</span>
+<button id=auto-update-toggle type=button role=switch aria-label="Automatic updates" aria-checked=false>Off</button></div></section>
 <section><h2>Change dashboard PIN</h2><form id=pin-form>
 <label>Current PIN<input id=pin-current type=password inputmode=numeric pattern="[0-9]{4}" minlength=4 maxlength=4 autocomplete=current-password required></label>
 <label>New PIN<input id=pin-new type=password inputmode=numeric pattern="[0-9]{4}" minlength=4 maxlength=4 autocomplete=new-password required></label>
 <label>Confirm PIN<input id=pin-confirm type=password inputmode=numeric pattern="[0-9]{4}" minlength=4 maxlength=4 autocomplete=new-password required></label>
 <button type=submit>change PIN</button></form></section><div id=smsg role=status aria-live=polite></div></div>
 <div id=stats></div>
+<div id=update hidden><button id=update-button type=button hidden></button><span id=update-status role=status></span></div>
 <div id=addons-top></div>
 <h2 style="font-size:.95rem;color:var(--accent);margin:0 0 .4rem"><span class=fold id=svc-fold style="cursor:pointer">Services</span></h2>
 <table id=t><thead><tr>
@@ -2619,22 +2815,79 @@ tpanel.innerHTML=[['Colors',['auto',...names.filter(t=>!GLOW.includes(t)&&!THEME
  .filter(([,ts])=>ts.length).map(([g,ts])=>`<h3>${g}</h3><div class=tg>`+ts.map(t=>
   `<button data-t="${t}" title="${t==='auto'?'follows your OS light/dark setting':t}"><span class=sw style="background:${swatch(t)}"></span>${t}</button>`).join('')+'</div>').join('');
 tpanel.querySelectorAll('button').forEach(el=>el.onclick=()=>applyTheme(el.dataset.t));
-const schip=document.querySelector('#schip'),spanel=document.querySelector('#spanel'),
- startupSetting=document.querySelector('#startup-setting'),startupState=document.querySelector('#startup-state'),
- startupToggle=document.querySelector('#startup-toggle'),smsg=document.querySelector('#smsg'),pinForm=document.querySelector('#pin-form');
-let startupEnabled=false;
+ const schip=document.querySelector('#schip'),spanel=document.querySelector('#spanel'),
+  startupSetting=document.querySelector('#startup-setting'),startupState=document.querySelector('#startup-state'),
+  startupToggle=document.querySelector('#startup-toggle'),autoUpdateSetting=document.querySelector('#auto-update-setting'),
+  autoUpdateToggle=document.querySelector('#auto-update-toggle'),smsg=document.querySelector('#smsg'),pinForm=document.querySelector('#pin-form');
+ let startupEnabled=false,autoUpdateEnabled=false;
 function settingsMessage(message,error=false){smsg.textContent=message;smsg.classList.toggle('err',error)}
 async function apiJson(url,options){
  const r=await fetch(url,options),text=await r.text();let data={};
  try{data=text?JSON.parse(text):{}}catch(e){data={error:text||'invalid server response'}}
  if(!r.ok)throw new Error(data.error||'request failed');return data;}
-function renderStartup(startup){
- startupEnabled=!!startup.enabled;startupState.textContent=startupEnabled?'Enabled — starts hidden at sign-in':'Disabled';
- startupToggle.textContent=startupEnabled?'disable':'enable';startupToggle.hidden=false;startupToggle.disabled=false;}
-async function loadSettings(){
- settingsMessage('');
- try{const data=await apiJson('/api/settings');
-  if(!data.windows){startupSetting.hidden=true;return}
+ const updateBox=document.querySelector('#update'),updateButton=document.querySelector('#update-button'),
+  updateMessage=document.querySelector('#update-status');
+ let updateTimer,updateStarted=0,submittingUpdate=false;
+ async function checkUpdate(){
+  try{
+   const r=await fetch('/api/update',{cache:'no-store'});
+    if(r.status===403){location.reload();return}
+   if(!r.ok)throw new Error('Update status unavailable');
+   const d=await r.json();
+   if(submittingUpdate)return;
+   if(d.updating){
+    updateStarted=updateStarted||Date.now();
+    updateMessage.textContent=Date.now()-updateStarted>300000
+     ?'Still waiting for PinePort to restart…':'Installing update. Sign in again after PinePort restarts.';
+   }else{
+    updateStarted=0;
+    updateButton.dataset.version=d.available||'';
+    updateButton.textContent=d.available?'Update to '+d.available:'';
+    updateMessage.textContent=d.error||'';
+   }
+   updateButton.disabled=d.updating;
+   updateButton.hidden=!d.available;
+   updateBox.hidden=!d.available&&!d.updating&&!d.error;
+  }catch(e){
+   if(updateStarted&&Date.now()-updateStarted>300000){
+    updateMessage.textContent='Still waiting for PinePort to come back online…';
+   }
+  }finally{
+   clearTimeout(updateTimer);
+   if(!submittingUpdate)updateTimer=setTimeout(checkUpdate,updateStarted?2000:60000);
+  }
+ }
+ updateButton.onclick=async()=>{
+  clearTimeout(updateTimer);
+  submittingUpdate=true;updateButton.disabled=true;updateMessage.textContent='Starting update…';
+  try{
+   await apiJson('/api/update',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({version:updateButton.dataset.version})});
+   updateStarted=Date.now();
+   updateMessage.textContent='Installing update. Sign in again after PinePort restarts.';
+  }catch(e){
+   updateMessage.textContent=e.message;
+   updateButton.disabled=false;
+  }finally{
+   submittingUpdate=false;
+   updateTimer=setTimeout(checkUpdate,2000);
+  }
+ };
+ checkUpdate();
+ function renderStartup(startup){
+  startupEnabled=!!startup.enabled;startupState.textContent=startupEnabled?'Enabled — starts hidden at sign-in':'Disabled';
+  startupToggle.textContent=startupEnabled?'disable':'enable';startupToggle.hidden=false;startupToggle.disabled=false;}
+ function renderAutoUpdate(setting){
+  autoUpdateEnabled=setting.enabled;
+  autoUpdateToggle.setAttribute('aria-checked',autoUpdateEnabled);
+  autoUpdateToggle.textContent=autoUpdateEnabled?'On':'Off';
+ }
+ async function loadSettings(){
+  settingsMessage('');
+  try{const data=await apiJson('/api/settings',{cache:'no-store'});
+   autoUpdateSetting.hidden=!data.auto_update?.supported;
+   if(!autoUpdateSetting.hidden)renderAutoUpdate(data.auto_update);
+   if(!data.windows){startupSetting.hidden=true;return}
   startupSetting.hidden=false;
   if(data.startup&&data.startup.supported)renderStartup(data.startup);
   else{startupState.textContent=data.startup&&data.startup.error||'Startup setting unavailable';startupToggle.hidden=true;}}
@@ -2643,11 +2896,21 @@ function openPicker(o){tpanel.hidden=!o;tchip.setAttribute('aria-expanded',o);if
 function openSettings(o){spanel.hidden=!o;schip.setAttribute('aria-expanded',o);if(o){openPicker(false);loadSettings()}}
 tchip.onclick=()=>openPicker(tpanel.hidden);
 schip.onclick=()=>openSettings(spanel.hidden);
-startupToggle.onclick=async()=>{
+ startupToggle.onclick=async()=>{
  startupToggle.disabled=true;settingsMessage('');
  try{const data=await apiJson('/api/settings/startup',{method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({enabled:!startupEnabled})});renderStartup(data.startup);settingsMessage(startupEnabled?'Startup enabled.':'Startup disabled.');}
- catch(e){startupToggle.disabled=false;settingsMessage(e.message,true)}};
+  catch(e){startupToggle.disabled=false;settingsMessage(e.message,true)}};
+ autoUpdateToggle.onclick=async()=>{
+  autoUpdateToggle.disabled=true;settingsMessage('');
+  try{
+   const data=await apiJson('/api/settings/auto-update',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({enabled:!autoUpdateEnabled})});
+   renderAutoUpdate(data.auto_update);
+   settingsMessage(autoUpdateEnabled?'Automatic updates enabled for the next startup.':'Automatic updates disabled.');
+  }catch(e){settingsMessage(e.message,true)}
+  finally{autoUpdateToggle.disabled=false}
+ };
 pinForm.onsubmit=async e=>{e.preventDefault();settingsMessage('');
  const current=document.querySelector('#pin-current').value,next=document.querySelector('#pin-new').value,
   confirmPin=document.querySelector('#pin-confirm').value;
@@ -2836,7 +3099,10 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(ca_bytes)
             return
         if not check_auth(self):
-            self._send(200, LOGIN_PAGE)
+            if self.path == "/api/update":
+                self._send_json(403, {"error": "not authorized"})
+            else:
+                self._send(200, LOGIN_PAGE)
             return
         if self.path == "/" or self.path.startswith("/index"):
             self._send(200, PAGE.replace("__ADDONS__", json.dumps(sorted(ADDONS))))
@@ -2848,6 +3114,8 @@ class Handler(BaseHTTPRequestHandler):
                 "application/json")
         elif self.path == "/api/settings":
             self._send_json(200, settings_snapshot())
+        elif self.path == "/api/update":
+            self._send_json(200, UPDATER.status())
         elif self.path.startswith("/api/addon/"):
             rest = self.path[len("/api/addon/"):]
             name, _, query = rest.partition("?")
@@ -2907,6 +3175,44 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not check_auth(self):
             self._send(403, "not authorized", "text/plain")
+            return
+        if self.path == "/api/update":
+            # JSON requests from another browser origin require a CORS preflight.
+            if self.headers.get_content_type() != "application/json":
+                self._send_json(415, {"error": "expected an application/json request"})
+                return
+            try:
+                version = self._read_json()["version"]
+            except (ValueError, KeyError):
+                self._send_json(400, {"error": "invalid update request"})
+                return
+            try:
+                UPDATER.start(version)
+            except RuntimeError as ex:
+                self._send_json(409, {"error": str(ex)})
+                return
+            self._send_json(202, {"updating": True})
+            return
+        if self.path == "/api/settings/auto-update":
+            if self.headers.get_content_type() != "application/json":
+                self._send_json(415, {"error": "expected an application/json request"})
+                return
+            if not update_supported():
+                self._send_json(404, {"error": "automatic updates are unavailable for this installation"})
+                return
+            try:
+                enabled = self._read_json()["enabled"]
+                if not isinstance(enabled, bool):
+                    raise ValueError
+            except (ValueError, KeyError):
+                self._send_json(400, {"error": "enabled must be true or false"})
+                return
+            try:
+                UPDATER.set_auto_update(enabled)
+            except OSError as ex:
+                self._send_json(500, {"error": f"could not save automatic update setting: {ex}"})
+                return
+            self._send_json(200, {"auto_update": {"supported": True, "enabled": enabled}})
             return
         if self.path == "/api/settings/startup":
             if not IS_WIN:
@@ -3022,6 +3328,8 @@ def web():
         raise SystemExit(str(ex)) from ex
     print(f"PinePort HTTPS UI on https://{HOST}:{WEB_PORT}/")
     print(f"Local CA certificate: {CA_CERT_FILE}")
+    if auto_update_enabled() and update_supported():
+        threading.Thread(target=UPDATER.update_on_startup, daemon=True).start()
     server.serve_forever()
 
 if __name__ == "__main__":

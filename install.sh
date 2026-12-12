@@ -66,8 +66,9 @@ uninstall() {
     if is_our_wrapper "$BIN/ports"; then rm -f "$BIN/ports"
     else warn "Left $BIN/ports alone (not PinePort's wrapper)"; fi
 
-    if ask_yn "Also delete your PIN, HTTPS identity, labels and port history in $CONF?"; then
+    if ask_yn "Also delete your PIN, HTTPS identity, labels, port history and update setting in $CONF?"; then
         rm -f "$PIN_FILE" "$CONF/pineports-labels.conf" \
+              "$CONF/pineports-auto-update" \
               "$CONF/pineports-seen.json" "$CONF/pineports-seen.json.tmp" \
               "$CONF/pineports-ca.key" "$CONF/pineports-ca.crt" \
               "$CONF/pineports-tls.key" "$CONF/pineports-tls.crt"
@@ -83,36 +84,88 @@ uninstall() {
     say "PinePort uninstalled"
 }
 
+deploy_files() (
+    local bin_stage unit_stage="" file status unit_replaced=0
+    local files=(pineports-docker pineports-gpu pineports-uninstall pineports)
+    local replaced=()
+    bin_stage=$(mktemp -d "$BIN/.pineports.XXXXXX")
+    restore_file() {
+        if [[ -e $1 || -L $1 ]]; then mv -fT -- "$1" "$2"
+        else rm -f -- "$2"; fi
+    }
+    cleanup() {
+        status=$?
+        set +e
+        if (( status != 0 )); then
+            for file in "${replaced[@]}"; do
+                restore_file "$bin_stage/old/$file" "$BIN/$file"
+            done
+            if (( unit_replaced )); then
+                restore_file "$unit_stage/old" "$UNIT_DIR/pineports.service"
+                systemctl --user daemon-reload
+            fi
+        fi
+        rm -rf -- "$bin_stage"
+        if [[ -n $unit_stage ]]; then rm -rf -- "$unit_stage"; fi
+        exit "$status"
+    }
+    trap cleanup EXIT
+    unit_stage=$(mktemp -d "$UNIT_DIR/.pineports.XXXXXX")
+    mkdir "$bin_stage/old"
+
+    install -m 755 "$SRC/pineports-docker" "$SRC/pineports-gpu" "$bin_stage/"
+    # Keep installed commands on the private environment with cryptography.
+    { printf '#!%s\n' "$VENV/bin/python"; tail -n +2 "$SRC/pineports"; } > "$bin_stage/pineports"
+    chmod 755 "$bin_stage/pineports"
+    install -m 755 "$SRC/install.sh" "$bin_stage/pineports-uninstall"
+    if is_our_wrapper "$BIN/ports"; then
+        install -m 755 "$SRC/ports-wrapper" "$bin_stage/ports"
+        files+=(ports)
+    else warn "$BIN/ports already exists and isn't PinePort's — skipped the 'ports' alias"; fi
+    install -m 644 "$SRC/systemd/pineports.service" "$unit_stage/"
+
+    for file in "${files[@]}"; do
+        if [[ -e $BIN/$file || -L $BIN/$file ]]; then
+            cp -a -- "$BIN/$file" "$bin_stage/old/$file"
+        fi
+    done
+    if [[ -e $UNIT_DIR/pineports.service || -L $UNIT_DIR/pineports.service ]]; then
+        cp -a -- "$UNIT_DIR/pineports.service" "$unit_stage/old"
+    fi
+    for file in "${files[@]}"; do
+        mv -fT -- "$bin_stage/$file" "$BIN/$file"
+        replaced+=("$file")
+    done
+    mv -fT -- "$unit_stage/pineports.service" "$UNIT_DIR/pineports.service"
+    unit_replaced=1
+    systemctl --user daemon-reload
+)
+
 do_install() {
-    local reset_pin=$1
+    local reset_pin=$1 mode=$2
     command -v python3   >/dev/null || die "python3 is required"
     command -v systemctl >/dev/null || die "systemd is required for the web dashboard"
-    for f in pineports pineports-docker pineports-gpu ports-wrapper systemd/pineports.service; do
+    for f in pineports pineports-docker pineports-gpu ports-wrapper systemd/pineports.service config/pineports-labels.conf; do
         [[ -f $SRC/$f ]] || die "missing $f — run this from a PinePort checkout"
     done
+    if [[ $mode == update && ! -s $PIN_FILE ]]; then
+        die "the dashboard PIN is missing; run ./install.sh to set it"
+    fi
     ensure_runtime
 
-    mkdir -p "$BIN" "$UNIT_DIR"
-
-    say "Installing to $BIN"
-    install -m 755 "$SRC/pineports" "$SRC/pineports-docker" "$SRC/pineports-gpu" "$BIN/"
-    # Keep installed commands on the private environment that owns their
-    # required cryptography package.
-    { printf '#!%s\n' "$VENV/bin/python"; tail -n +2 "$SRC/pineports"; } > "$BIN/pineports"
-    chmod 755 "$BIN/pineports"
-    install -m 755 "$SRC/install.sh" "$BIN/pineports-uninstall"
-    if is_our_wrapper "$BIN/ports"; then install -m 755 "$SRC/ports-wrapper" "$BIN/ports"
-    else warn "$BIN/ports already exists and isn't PinePort's — skipped the 'ports' alias"; fi
-
-    # labels are yours to edit: seed the example once, never overwrite
+    mkdir -p "$BIN" "$UNIT_DIR" "$CONF"
+    # Labels are yours to edit: seed the example once, never overwrite.
     [[ -f $CONF/pineports-labels.conf ]] || cp "$SRC/config/pineports-labels.conf" "$CONF/"
 
+    say "Installing to $BIN"
+    deploy_files
+
+    # The dashboard queues its own restart once installation completes.
+    if [[ $mode == update ]]; then return; fi
     if [[ ! -s $PIN_FILE || $reset_pin == 1 ]]; then set_pin
     else say "Keeping existing PIN (use --reset-pin to change it)"; fi
 
     say "Starting the web dashboard service"
-    install -m 644 "$SRC/systemd/pineports.service" "$UNIT_DIR/"
-    systemctl --user daemon-reload
     systemctl --user enable pineports >/dev/null 2>&1
     systemctl --user restart pineports   # restart, not start, so updates take effect
 
@@ -160,8 +213,9 @@ if [[ $(basename "$0") == pineports-uninstall ]]; then
 fi
 
 case "${1:-}" in
-    "")          do_install 0 ;;
-    --reset-pin) do_install 1 ;;
+    "")          do_install 0 interactive ;;
+    --reset-pin) do_install 1 interactive ;;
+    --update)    do_install 0 update ;;
     --uninstall) uninstall ;;
     -h|--help)   sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//' ;;
     *)           die "unknown option: $1 (try --help)" ;;

@@ -2,9 +2,12 @@
 """Offline checks for the alpine (ski village) theme — RED first."""
 import importlib.util
 from importlib.machinery import SourceFileLoader
+from pathlib import Path
 import re
 
-loader = SourceFileLoader("pineports", "/home/kg/PinePort/pineports")
+root = Path(__file__).resolve().parent
+script = root / "pineports"
+loader = SourceFileLoader("pineports", str(script))
 spec = importlib.util.spec_from_loader("pineports", loader)
 pp = importlib.util.module_from_spec(spec)
 loader.exec_module(pp)
@@ -22,7 +25,7 @@ def check(n, desc, fn):
         fail += 1
 
 
-src = open("/home/kg/PinePort/pineports", encoding="utf-8").read()
+src = script.read_text(encoding="utf-8")
 
 # 1. alpine theme registered with a full palette + fx + swatch
 def t1():
@@ -96,14 +99,13 @@ def t9():
     assert "html[data-fx=snow] .badge" in pp.FX_CSS, "badge not skinned"
 check(9, "kill relabeled + badge skinned", t9)
 
-# 10. version bumped per SemVer (minor: new feature) and consistent
+# 10. version is at or beyond the Alpine release and consistent
 def t10():
-    with open("/home/kg/PinePort/VERSION", encoding="utf-8") as f:
-        version = f.read().strip()
-    assert version == "0.12.0", f"VERSION should be 0.12.0, got {version}"
+    version = (root / "VERSION").read_text(encoding="utf-8").strip()
+    assert tuple(map(int, version.split("."))) >= (0, 12, 0), version
     assert pp.VERSION == version, "pp.VERSION != VERSION file"
     assert f"Version: {version}" in pp.PAGE, "footer version not updated"
-check(10, "VERSION bumped to 0.12.0 and consistent everywhere", t10)
+check(10, "VERSION is at least the Alpine release and consistent everywhere", t10)
 
 print("ALL CHECKS PASSED" if fail == 0 else f"{fail} CHECK(S) FAILED")
 raise SystemExit(1 if fail else 0)
