@@ -107,5 +107,18 @@ def t10():
     assert f"Version: {version}" in pp.PAGE, "footer version not updated"
 check(10, "VERSION is at least the Alpine release and consistent everywhere", t10)
 
+# 11. terrain layers sit BEHIND in-flow content (fixed divs with >=0 z-index
+#     paint over static content, hiding bottom sections when scrolled)
+def t11():
+    for cls, zmax in (("ridge", 0), ("peak", 0), ("trails", 0),
+                      ("village", 0), ("lodges", 0)):
+        m = re.search(rf"html\[data-fx=snow\] \.{cls}\{{[^}}]*?z-index:(-?\d+)", pp.FX_CSS)
+        assert m, f".{cls} has no z-index"
+        assert int(m.group(1)) < 0, f".{cls} z-index:{m.group(1)} paints over content"
+    zs = [int(re.search(rf"html\[data-fx=snow\] \.{c}\{{[^}}]*?z-index:(-?\d+)", pp.FX_CSS).group(1))
+          for c in ("ridge", "peak", "trails", "village", "lodges")]
+    assert zs == sorted(zs), f"back-to-front order broken: {zs}"
+check(11, "terrain layers use negative z-index so content stays readable", t11)
+
 print("ALL CHECKS PASSED" if fail == 0 else f"{fail} CHECK(S) FAILED")
 raise SystemExit(1 if fail else 0)
