@@ -63,20 +63,21 @@ def t3():
     assert uri.count("%23") >= 4, "raw '#' in SVG fills breaks the data URI"
 check(3, "--sleigh SVG data URI parses cleanly (fills %-encoded)", t3)
 
-# 10. the team leads: reindeer geometry sits AHEAD of the sleigh body on the
-#     left-to-right flight, and Santa stands at the front end of his sleigh
-#     (Dave's catch: deer behind Santa reads as the sleigh dragging them)
+# 10. the team LEADS: the sprite animates left-to-right (translateX to 100vw),
+#     so the rightmost element leads. Dave's catch, twice over: deer must be
+#     right of the sleigh, Santa at the sleigh's right (harness) end.
 def t3b():
     m = re.search(r"--sleigh:(url\(\"data:image/svg\+xml,[^\"]+\"\))", pp.FX_CSS)
     assert m, "cannot extract --sleigh url"
     uri = m.group(1)
-    i_deer = uri.find("cx='9'")
-    i_sleigh = uri.find("M64 34")
-    assert -1 < i_deer < i_sleigh, "reindeer are not drawn ahead of the sleigh body"
-    i_santa = uri.find("cx='68' cy='20'")
-    i_sack = uri.find("x='76' y='20'")
-    assert -1 < i_santa < i_sack, "Santa must sit at the front of the sleigh (harness side), sack behind him"
-check(10, "reindeer lead the flight; Santa at the sleigh's front", t3b)
+    santa_x = int(re.search(r"cx='(\d+)' cy='20' r='4'", uri).group(1))
+    sack_x = int(re.search(r"x='(\d+)' y='20'", uri).group(1))
+    lead_x = max(int(x) for x in re.findall(r"cx='(\d+)' cy='17' r='3'", uri))
+    assert sack_x < santa_x, "gift sack must trail behind Santa"
+    assert santa_x < lead_x, f"deer (x={lead_x}) must be RIGHT of Santa (x={santa_x}) on a rightward flight"
+    flight = re.search(r"html\[data-fx=snow\]::after\{[^}]*?animation:sleigh-fly[^}]*", pp.FX_CSS)
+    assert "translateX(-" in flight.group(0), "flight assumed left-to-right"
+check(10, "deer lead on the rightward flight (right of Santa)", t3b)
 
 # 4. sleigh paints ABOVE the page's glass panels: snow's body is
 #    position:relative;z-index:2, so any z-index below that hides the
@@ -121,13 +122,13 @@ def t8():
     assert "data-fx=snow]::after" in pp.LOGIN_PAGE, "sleigh missing from LOGIN_PAGE"
 check(8, "sleigh CSS present in rendered PAGE and LOGIN_PAGE", t8)
 
-# 9. version bumped to 0.14.1 consistently (art fix = PATCH)
+# 9. version bumped to 0.14.2 consistently (art fix = PATCH)
 def t9():
     version = (root / "VERSION").read_text(encoding="utf-8").strip()
-    assert version == "0.14.1", f"VERSION file is {version}, expected 0.14.1"
+    assert version == "0.14.2", f"VERSION file is {version}, expected 0.14.2"
     assert pp.VERSION == version, "pp.VERSION != VERSION file"
     assert f"Version: {version}" in pp.PAGE, "footer version not updated"
-check(9, "VERSION is 0.14.1 everywhere", t9)
+check(9, "VERSION is 0.14.2 everywhere", t9)
 
 print("ALL CHECKS PASSED" if fail == 0 else f"{fail} CHECK(S) FAILED")
 raise SystemExit(1 if fail else 0)
