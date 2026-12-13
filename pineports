@@ -49,7 +49,7 @@ except ImportError:
 # Windows keeps the same filenames under %APPDATA%\pineports\; Linux keeps
 # ~/.config/ as before. One base dir, computed once.
 IS_WIN = sys.platform == "win32"
-VERSION = "0.13.0"
+VERSION = "0.13.1"
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 WINDOWS_MANAGER = os.path.join(ROOT_DIR, "windows", "pineports.ps1")
 
@@ -3055,6 +3055,17 @@ class Handler(BaseHTTPRequestHandler):
             return  # HEAD = headers only; a body on the wire breaks keep-alive clients
         self.wfile.write(body.encode() if isinstance(body, str) else body)
 
+    def _drain_body(self):
+        # Read (and discard) an unread request body before replying. Closing
+        # the socket with unread inbound bytes makes the kernel send a TCP
+        # RST, which can break the client's read of the response itself.
+        try:
+            n = int(self.headers.get("Content-Length", 0))
+        except (TypeError, ValueError):
+            n = 0
+        if 0 < n <= 65536:
+            self.rfile.read(n)
+
     def _send_json(self, code, data):
         self._send(code, json.dumps(data), "application/json")
 
@@ -3174,11 +3185,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(403, "wrong pin", "text/plain")
             return
         if not check_auth(self):
+            self._drain_body()
             self._send(403, "not authorized", "text/plain")
             return
         if self.path == "/api/update":
             # JSON requests from another browser origin require a CORS preflight.
             if self.headers.get_content_type() != "application/json":
+                self._drain_body()
                 self._send_json(415, {"error": "expected an application/json request"})
                 return
             try:
@@ -3195,6 +3208,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/settings/auto-update":
             if self.headers.get_content_type() != "application/json":
+                self._drain_body()
                 self._send_json(415, {"error": "expected an application/json request"})
                 return
             if not update_supported():
