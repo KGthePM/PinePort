@@ -63,6 +63,21 @@ def t3():
     assert uri.count("%23") >= 4, "raw '#' in SVG fills breaks the data URI"
 check(3, "--sleigh SVG data URI parses cleanly (fills %-encoded)", t3)
 
+# 10. the team leads: reindeer geometry sits AHEAD of the sleigh body on the
+#     left-to-right flight, and Santa stands at the front end of his sleigh
+#     (Dave's catch: deer behind Santa reads as the sleigh dragging them)
+def t3b():
+    m = re.search(r"--sleigh:(url\(\"data:image/svg\+xml,[^\"]+\"\))", pp.FX_CSS)
+    assert m, "cannot extract --sleigh url"
+    uri = m.group(1)
+    i_deer = uri.find("cx='9'")
+    i_sleigh = uri.find("M64 34")
+    assert -1 < i_deer < i_sleigh, "reindeer are not drawn ahead of the sleigh body"
+    i_santa = uri.find("cx='68' cy='20'")
+    i_sack = uri.find("x='76' y='20'")
+    assert -1 < i_santa < i_sack, "Santa must sit at the front of the sleigh (harness side), sack behind him"
+check(10, "reindeer lead the flight; Santa at the sleigh's front", t3b)
+
 # 4. sleigh paints ABOVE the page's glass panels: snow's body is
 #    position:relative;z-index:2, so any z-index below that hides the
 #    sleigh behind the translucent panel (caught by visual QA at z-index:1)
@@ -106,13 +121,13 @@ def t8():
     assert "data-fx=snow]::after" in pp.LOGIN_PAGE, "sleigh missing from LOGIN_PAGE"
 check(8, "sleigh CSS present in rendered PAGE and LOGIN_PAGE", t8)
 
-# 9. version bumped to 0.14.0 consistently (new UI feature = MINOR)
+# 9. version bumped to 0.14.1 consistently (art fix = PATCH)
 def t9():
     version = (root / "VERSION").read_text(encoding="utf-8").strip()
-    assert version == "0.14.0", f"VERSION file is {version}, expected 0.14.0"
+    assert version == "0.14.1", f"VERSION file is {version}, expected 0.14.1"
     assert pp.VERSION == version, "pp.VERSION != VERSION file"
     assert f"Version: {version}" in pp.PAGE, "footer version not updated"
-check(9, "VERSION is 0.14.0 everywhere", t9)
+check(9, "VERSION is 0.14.1 everywhere", t9)
 
 print("ALL CHECKS PASSED" if fail == 0 else f"{fail} CHECK(S) FAILED")
 raise SystemExit(1 if fail else 0)
