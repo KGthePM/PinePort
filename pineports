@@ -49,7 +49,7 @@ except ImportError:
 # Windows keeps the same filenames under %APPDATA%\pineports\; Linux keeps
 # ~/.config/ as before. One base dir, computed once.
 IS_WIN = sys.platform == "win32"
-VERSION = "0.14.2"
+VERSION = "0.15.0"
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 WINDOWS_MANAGER = os.path.join(ROOT_DIR, "windows", "pineports.ps1")
 
@@ -516,7 +516,8 @@ def win_gather():
             s["links"].add(port)
     out = []
     for pid, s in services.items():
-        name, rss, cmd = win_proc(pid)
+        process, rss, cmd = win_proc(pid)
+        name = process
         for p in s["ports"]:
             if p in labels:
                 name = labels[p]
@@ -527,7 +528,7 @@ def win_gather():
         kind = "docker" if ("docker" in lname or "containerd" in lname
                             or "vpnkit" in lname) else "user"
         ports = sorted(s["ports"])
-        out.append({"name": name, "pid": pid, "rss": rss, "cmd": cmd,
+        out.append({"name": name, "process": process, "pid": pid, "rss": rss, "cmd": cmd,
                     "ports": ports, "links": sorted(s["links"]), "kind": kind,
                     "new": badge_ports(ports, labels)})
     return sorted(out, key=lambda e: -(e["rss"] or 0))
@@ -1090,7 +1091,7 @@ def badge_ports(ports, labels):
         return badged
 
 def linux_gather():
-    """-> list of dicts, one per pid: name, pid, rss, cmd, ports(list),
+    """-> list of dicts, one per pid: name, process, pid, rss, cmd, ports(list),
     links (tcp ports reachable off-box), kind ('user'|'docker'), new"""
     labels = load_labels()
     services = {}
@@ -1108,7 +1109,8 @@ def linux_gather():
             pid = seg.split("pid=", 1)[1].split(",", 1)[0]
         if not pid or not pid.isdigit():
             pid = "0"
-        s = services.setdefault(pid, {"name": name, "ports": set(), "links": set()})
+        s = services.setdefault(pid, {"name": name, "process": name,
+                                     "ports": set(), "links": set()})
         s["ports"].add(port)
         if parts[0] == "tcp" and not _is_loopback(host):
             s["links"].add(port)
@@ -1123,7 +1125,7 @@ def linux_gather():
         kind = "user"
         if "docker" in s["name"] or "containerd" in s["name"]:
             kind = "docker"
-        out.append({"name": s["name"], "pid": pid, "rss": rss,
+        out.append({"name": s["name"], "process": s["process"], "pid": pid, "rss": rss,
                     "cmd": cmdline(pid),
                     "ports": sorted(s["ports"]), "links": sorted(s["links"]),
                     "kind": kind,
@@ -1902,7 +1904,6 @@ html[data-fx=flap] .fl-ob,html[data-fx=flap] .fl-nb{clip-path:inset(50% 0 0 0)}
 html[data-fx=flap] .fl-ot{clip-path:inset(0 0 50% 0);animation:flap-top .16s ease-in var(--d) both}
 html[data-fx=flap] .fl-nb{animation:flap-bot .16s ease-out calc(var(--d) + .16s) both}
 html[data-fx=flap] td:last-child{letter-spacing:.1em;font-size:.75rem;text-align:center;width:1%}
-html[data-fx=flap] td:last-child:empty::after{content:'ON TIME';color:var(--dim)}
 html[data-fx=flap] td:nth-child(2){--c:1}html[data-fx=flap] td:nth-child(3){--c:2}html[data-fx=flap] td:nth-child(4){--c:3}
 html[data-fx=flap] tr:nth-child(2){--r:1}html[data-fx=flap] tr:nth-child(3){--r:2}html[data-fx=flap] tr:nth-child(4){--r:3}
 html[data-fx=flap] tr:nth-child(5){--r:4}html[data-fx=flap] tr:nth-child(6){--r:5}html[data-fx=flap] tr:nth-child(7){--r:6}
@@ -1927,7 +1928,6 @@ html[data-fx=flap] th:nth-child(2){width:4.1rem}html[data-fx=flap] th:nth-child(
 html[data-fx=flap] th:nth-child(4){width:1.8rem}html[data-fx=flap] th:nth-child(4)::after{content:''}html[data-fx=flap] h1::before{font-size:1rem}
 html[data-fx=flap] td{padding:.4rem .35rem;letter-spacing:.02em}html[data-fx=flap] td:last-child{padding:.3rem}
 html[data-fx=flap] button[data-p]{padding:.15rem .4rem}html[data-fx=flap] button[data-p]::after{content:'\\2715';font-size:.9rem;letter-spacing:0}
-html[data-fx=flap] td:last-child:empty::after{content:'\\2713';font-size:1rem}
 html[data-fx=flap] .badge::after{content:'BOARDING';font-size:.55rem;letter-spacing:.04em;margin-left:.3em}}
 html[data-fx=flap] body:has(#pin) h1::after{content:'GATE CLOSED\\A' attr(data-host)}
 html[data-fx=flap] #pin{font-size:1.6rem;font-weight:700;border:0;border-radius:3px;background:var(--hinge),var(--tile);color:var(--accent)}
@@ -2096,7 +2096,7 @@ html[data-fx=neon] table{border-collapse:separate;border-spacing:0 .35rem}
 html[data-fx=neon] th{font:.68rem var(--sans);letter-spacing:.25em;border:0;padding:.2rem .6rem}
 html[data-fx=neon] td{border:solid rgba(60,232,255,.22);border-width:1px 0;background:rgba(13,20,56,.55)}
 html[data-fx=neon] td:first-child{--bar:var(--cy);border-left:3px solid var(--bar);box-shadow:inset 8px 0 10px -8px var(--bar);overflow-wrap:break-word}
-html[data-fx=neon] tr:has(>td:last-child:empty) td:first-child{--bar:var(--vi)}
+html[data-fx=neon] tr.service-system td:first-child{--bar:var(--vi)}
 html[data-fx=neon] td:last-child{border-right-width:1px;width:1%}html[data-fx=neon] .mem{white-space:nowrap}
 html[data-fx=neon] tbody tr:hover td{background:rgba(60,232,255,.09);border-color:rgba(60,232,255,.5)}
 html[data-fx=neon] a{text-decoration:none;text-shadow:0 0 6px rgba(60,232,255,.45)}html[data-fx=neon] a:hover{color:#fff;text-shadow:0 0 6px var(--cy)}
@@ -2705,9 +2705,22 @@ border-radius:4px;padding:.45rem .55rem;font:inherit;letter-spacing:.18em}
 #spanel .srow{align-items:flex-start}}
 #addons-top{margin:0 0 1.2rem}#addons-top:empty{display:none}
 #version{margin:1.6rem 0 .5rem;text-align:center;color:var(--dim);font-size:.75rem}
-.card[hidden],#t[hidden]{display:none!important}
-.fold::before{content:attr(data-f) " ";font-size:.75em}
-__FX__
+ .card[hidden],#service-panel[hidden]{display:none!important}
+ .fold::before{content:attr(data-f) " ";font-size:.75em}
+ __FX__
+ #svc-fold{padding:0;background:none;border:0;color:inherit;font:inherit}
+ #t .service-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.25rem}
+ #t .service-actions button{max-width:100%}
+ #service-panel button[data-service-action]{background:var(--barbg);color:var(--accent);border:1px solid var(--accent);
+  padding:.15rem .4rem;font-size:.75rem;letter-spacing:normal;text-transform:none}
+ #service-panel button[data-service-action]:hover{background:var(--accent);color:var(--bg)}
+ #no-services,.service-group p{color:var(--dim);font-size:.85rem;margin:.6rem 0}
+ .service-group{margin-top:.6rem;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:.45rem .65rem;font-size:.85rem}
+ .service-group summary{cursor:pointer;color:var(--accent);padding:.15rem 0}
+ .service-group ul{list-style:none;padding:0;margin:.35rem 0 0}
+ .service-group li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.5rem;
+  padding:.35rem 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+ .service-group small{color:var(--dim)}
 /* Keep all service columns inside narrow phone viewports. This comes after the
    skin CSS so every theme gets the same containment rules. */
 @media (max-width:600px){
@@ -2736,16 +2749,80 @@ html:not([data-fx]) #t{font-size:.8rem}
 <div id=stats></div>
 <div id=update hidden><button id=update-button type=button hidden></button><span id=update-status role=status></span></div>
 <div id=addons-top></div>
-<h2 style="font-size:.95rem;color:var(--accent);margin:0 0 .4rem"><span class=fold id=svc-fold style="cursor:pointer">Services</span></h2>
-<table id=t><thead><tr>
-<th>SERVICE</th><th class=mem>MEM</th><th>PORTS</th><th></th></tr></thead>
-<tbody></tbody></table><div id=msg></div>
+<h2 style="font-size:.95rem;color:var(--accent);margin:0 0 .4rem"><button type=button class=fold id=svc-fold aria-label=Services aria-expanded=true aria-controls=service-panel>Services</button></h2>
+<div id=service-panel>
+ <table id=t><thead><tr>
+ <th>SERVICE</th><th class=mem>MEM</th><th>PORTS</th><th aria-label="Actions"></th></tr></thead>
+ <tbody></tbody></table>
+ <p id=no-services hidden>No services in the main list.</p>
+ <details class=service-group id=system-services><summary>System services (<span>0</span>)</summary>
+ <p>No system services are hidden.</p><ul hidden></ul></details>
+ <details class=service-group id=hidden-services><summary>Hidden by you (<span>0</span>)</summary>
+ <p>You haven’t hidden any services.</p><ul hidden></ul></details>
+</div><div id=msg></div>
 <div id=addons></div>
 <footer id=version>Version: __VERSION__</footer>
 <script>
 const ADDONS=__ADDONS__;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
-const own=['cupsd','avahi-daemon','tailscaled','systemd','AdGuardHome'];
+ const PROTECTED_NAMES=['cupsd','avahi-daemon','tailscaled','systemd','AdGuardHome'];
+ const SYSTEM_PROCESSES=new Set([
+  ...PROTECTED_NAMES.map(name=>name.toLowerCase()),
+  'cups-browsed','systemd-resolved','systemd-resolve','systemd-networkd','systemd-network',
+  'systemd-timesyncd','systemd-timesyn','networkmanager','rpcbind',
+  'system','svchost','spoolsv','lsass','services','tailscale-ipn'
+ ]);
+ const processName=s=>(s.process??s.name).toLowerCase().replace(/[.]exe$/,'');
+ /* A preference follows a listener across PID and display-label changes.
+    Include the ports so hiding one app doesn't hide every node/python process. */
+ const serviceKey=s=>JSON.stringify([processName(s),s.ports]);
+ const servicePanel=document.querySelector('#service-panel'),tb=document.querySelector('#t tbody'),
+  systemGroup=document.querySelector('#system-services'),hiddenGroup=document.querySelector('#hidden-services');
+ const VISIBILITY_PREFIX='pp_service_visibility:';
+ const serviceVisibility=new Map();  // true = explicitly visible; {name, ports} = manually hidden
+ let serviceRows=[];
+ function readServiceVisibility(key,value){
+  const id=key.slice(VISIBILITY_PREFIX.length);
+  let saved;try{saved=JSON.parse(value)}catch(e){}
+  if(saved===true||(typeof saved?.name==='string'&&Array.isArray(saved.ports)&&saved.ports.every(Number.isInteger))){
+   serviceVisibility.set(id,saved);
+  }else{
+   serviceVisibility.delete(id);
+  }
+ }
+ try{
+  for(const key of Object.keys(localStorage)){
+   if(key.startsWith(VISIBILITY_PREFIX))readServiceVisibility(key,localStorage.getItem(key));
+  }
+ }catch(e){}
+ window.addEventListener('storage',e=>{
+  if(e.storageArea!==localStorage)return;
+  if(e.key===null)serviceVisibility.clear();
+  else if(e.key.startsWith(VISIBILITY_PREFIX))readServiceVisibility(e.key,e.newValue);
+  else return;
+  renderServices();
+ });
+ function visibilityButton(s,key,action){
+  return `<button type=button data-service-action="${action}" data-service-key="${esc(key)}"
+   aria-label="${action} ${esc(s.name)} (${s.ports.join(', ')})">${action}</button>`;
+ }
+ servicePanel.addEventListener('click',e=>{
+  const button=e.target.closest('button[data-service-action]');
+  if(!button)return;
+  const key=button.dataset.serviceKey,hide=button.dataset.serviceAction==='Hide';
+  const group=hide?hiddenGroup:button.closest('details');
+  let saved=true;
+  if(hide){
+   const s=serviceRows.find(row=>serviceKey(row)===key);
+   if(!s)return;
+   const name=!s.process&&s.name==='pid '+s.pid?'Unknown process':s.name;
+   saved={name,ports:s.ports};
+  }
+  serviceVisibility.set(key,saved);
+  try{localStorage.setItem(VISIBILITY_PREFIX+key,JSON.stringify(saved))}catch(e){}
+  renderServices();
+  group.querySelector('summary').focus({preventScroll:true});
+ });
 function applyTheme(t){theme=t;try{localStorage.setItem('pp_theme',t)}catch(e){}
  paint(t);
  document.querySelectorAll('#tpanel button').forEach(el=>el.classList.toggle('sel',el.dataset.t===t));
@@ -2754,7 +2831,7 @@ function applyTheme(t){theme=t;try{localStorage.setItem('pp_theme',t)}catch(e){}
 function rate(b){return b>=1048576?(b/1048576).toFixed(1)+'MB/s':b>=1024?Math.round(b/1024)+'KB/s':b+'B/s'}
 function meter(pct){const cls=pct>90?'crit':pct>75?'warn':'';
  return `<span class="meter ${cls}"><i style="width:${Math.min(pct,100)}%"></i></span>`}
-let cells={};  /* last {text, html} per pid+column, so the flap skin flips only what changed */
+ let cells={};  /* last {text, html} per pid+column, so the flap skin flips only what changed */
 let lines=0;   /* rows the tetromino skin has cleared / the saucer has abducted / molten has melted / felt has folded this visit */
 async function refresh(){
  const h=document.documentElement;h.classList.add('io');setTimeout(()=>h.classList.remove('io'),200);
@@ -2781,43 +2858,88 @@ async function refresh(){
     the rebuilt stats' meters; re-appending in the same paint means no flash */
  gpuEls.forEach(el=>sb.appendChild(el));
  h.style.setProperty('--heat',Math.min(st.cpu_pct,100)/100);  /* molten's wax blobs swell with CPU */
- const tb=document.querySelector('#t tbody'),was=cells,fx=h.dataset.fx,gone=fx==='tet'||fx==='ufo'||fx==='wax'||fx==='felt';
- /* tetromino/saucer/molten/felt: remember each row's pid and height so a vanished one can clear */
- const old=gone?[...tb.rows].map(r=>[r.dataset.pid,r.offsetHeight]):[];
- tb.style.setProperty('--ph',ph);tb.innerHTML='';cells={};let fresh=0;
- d.services.forEach(s=>{
-  const tr=document.createElement('tr');tr.dataset.pid=s.pid;
-  if(gone&&!was[s.pid+'.0']){tr.className='drop';tr.style.setProperty('--r',fresh++)}
-  const sys=own.some(o=>s.name.includes(o));
-  const ports=s.ports.map(p=>{
+  serviceRows=d.services;
+  tb.style.setProperty('--ph',ph);
+  renderServices(true);
+  document.querySelector('#msg').textContent=d.services.length+' services, '
+   +(d.total/1024).toFixed(1)+' GB RAM — updated '+new Date().toLocaleTimeString();
+  loadGpu();
+ }
+ function servicePorts(s){
+  return s.ports.map(p=>{
    const t=(s.links||[]).includes(p)?`<a href="http://${location.hostname}:${p}/" target=_blank rel=noopener>${p}</a>`:p;
-   return s.new&&s.new.includes(p)?t+'<span class="badge">new</span>':t}).join(', ');
-  tr.innerHTML=`<td title="${esc('pid '+s.pid+(s.cmd?'\\n'+s.cmd:''))}">${esc(s.name)}</td><td class=mem>${s.rss?s.rss.toFixed(0)+' MB':'-'}</td>
-   <td>${ports}</td><td>${sys?'':'<button data-p="'+s.ports[0]+'" data-pid="'+s.pid+'" data-n="'+esc(s.name+' (pid '+s.pid+')')+'">kill</button>'}</td>`;
-  const flap=fx==='flap';
-  [...tr.cells].forEach((td,i)=>{const k=s.pid+'.'+i,o=was[k]||{t:'',h:''},h=td.innerHTML;
-   cells[k]={t:td.textContent,h};
-   if(flap&&o.t!==cells[k].t)td.insertAdjacentHTML('beforeend',
-    `<div class="fl fl-ob"><span>${o.h}</span></div><div class="fl fl-ot"><span>${o.h}</span></div><div class="fl fl-nb"><span>${h}</span></div>`)});
-  tb.appendChild(tr);});
- const live=new Set(d.services.map(s=>String(s.pid)));
- old.forEach(([pid,ht],i)=>{if(!pid||live.has(pid))return;
-  const tr=document.createElement('tr');tr.className='clr';
-  tr.innerHTML=`<td colspan=4><div style="--h:${ht}px"><span>${esc((was[pid+'.0']||{}).t)}</span></div></td>`;
-  /* the saucer animates the beam, ghost name and box separately: wait for the box */
-  const box=tr.querySelector('div');
-  box.addEventListener('animationend',e=>{if(e.target===box&&!e.pseudoElement)tr.remove()});
-  tb.insertBefore(tr,tb.rows[i]||null);document.querySelector('h1').dataset.lines=++lines;});
- document.querySelector('#msg').textContent=d.services.length+' services, '
-  +(d.total/1024).toFixed(1)+' GB RAM — updated '+new Date().toLocaleTimeString();
- loadGpu();
-}
+   return s.new&&s.new.includes(p)?t+'<span class="badge">new</span>':t;
+  }).join(', ');
+ }
+ function renderServiceGroup(group,rows){
+  group.querySelector('summary span').textContent=rows.size;
+  group.querySelector('p').hidden=rows.size>0;
+  const list=group.querySelector('ul');
+  list.hidden=rows.size===0;
+  list.innerHTML=[...rows].map(([key,s])=>`<li>
+   <span>${esc(s.name)} <small>${servicePorts(s)}${s.stopped?' · Not listening':''}</small></span>
+   ${visibilityButton(s,key,'Unhide')}</li>`).join('');
+ }
+ function renderServices(animate=false){
+  const active=document.activeElement;
+  const restoreFocus=servicePanel.contains(active)&&active.matches('button[data-service-action]');
+  const was=cells,fx=document.documentElement.dataset.fx;
+  const gone=animate&&(fx==='tet'||fx==='ufo'||fx==='wax'||fx==='felt');
+  /* tetromino/saucer/molten/felt: remember each row's pid and height so a vanished one can clear */
+  const old=gone?[...tb.rows].map(r=>[r.dataset.pid,r.offsetHeight]):[];
+  const system=new Map(),hidden=new Map();
+  tb.innerHTML='';cells={};let fresh=0;
+  for(const s of serviceRows){
+   const key=serviceKey(s),choice=serviceVisibility.get(key),sys=SYSTEM_PROCESSES.has(processName(s));
+   if(choice&&choice!==true){hidden.set(key,s);continue}
+   if(sys&&choice!==true){system.set(key,s);continue}
+   const tr=document.createElement('tr');
+   tr.dataset.pid=s.pid;
+   if(gone&&!was[s.pid+'.0']){tr.classList.add('drop');tr.style.setProperty('--r',fresh++)}
+   const protectedService=sys||PROTECTED_NAMES.some(name=>s.name.includes(name));
+   tr.classList.toggle('service-system',protectedService);
+   tr.innerHTML=`<td title="${esc('pid '+s.pid+(s.cmd?'\\n'+s.cmd:''))}">${esc(s.name)}</td><td class=mem>${s.rss?s.rss.toFixed(0)+' MB':'-'}</td>
+    <td>${servicePorts(s)}</td><td><div class=service-actions>${visibilityButton(s,key,'Hide')}
+    ${protectedService?'':`<button type=button data-p="${s.ports[0]}" data-pid="${s.pid}" data-n="${esc(s.name+' (pid '+s.pid+')')}">kill</button>`}</div></td>`;
+   [...tr.cells].slice(0,3).forEach((td,i)=>{
+    const k=s.pid+'.'+i,oldCell=was[k]||{t:'',h:''},html=td.innerHTML;
+    cells[k]={t:td.textContent,h:html};
+    if(animate&&fx==='flap'&&oldCell.t!==cells[k].t)td.insertAdjacentHTML('beforeend',
+     `<div class="fl fl-ob" inert><span>${oldCell.h}</span></div><div class="fl fl-ot" inert><span>${oldCell.h}</span></div><div class="fl fl-nb" inert><span>${html}</span></div>`);
+   });
+   tb.appendChild(tr);
+  }
+  document.querySelector('#no-services').hidden=tb.rows.length>0;
+  for(const [key,saved] of serviceVisibility){
+   if(saved!==true&&!hidden.has(key))hidden.set(key,{...saved,stopped:true});
+  }
+  renderServiceGroup(systemGroup,system);
+  renderServiceGroup(hiddenGroup,hidden);
+  const live=new Set(serviceRows.map(s=>String(s.pid)));
+   old.forEach(([pid,ht],i)=>{
+    if(!pid||live.has(pid))return;
+    const tr=document.createElement('tr');tr.className='clr';
+    tr.innerHTML=`<td colspan=4><div style="--h:${ht}px"><span>${esc((was[pid+'.0']||{}).t)}</span></div></td>`;
+    /* the saucer animates the beam, ghost name and box separately: wait for the box */
+    const box=tr.querySelector('div');
+    box.addEventListener('animationend',e=>{if(e.target===box&&!e.pseudoElement)tr.remove()});
+    tb.insertBefore(tr,tb.rows[i]||null);document.querySelector('h1').dataset.lines=++lines;
+   });
+  if(restoreFocus){
+   const buttons=servicePanel.querySelectorAll('button[data-service-action]');
+   const match=[...buttons].find(b=>b.dataset.serviceKey===active.dataset.serviceKey&&
+    b.dataset.serviceAction===active.dataset.serviceAction&&!b.closest('details:not([open])'));
+   match?.focus({preventScroll:true});
+  }
+ }
 /* tap a section title to fold it; remembered per device */
 function foldable(lbl,body,key){
- const fold=f=>{body.hidden=f;lbl.dataset.f=f?'▸':'▾';try{localStorage.setItem(key,f?'1':'')}catch(e){}};
+  const fold=f=>{body.hidden=f;lbl.dataset.f=f?'▸':'▾';
+   if(lbl.hasAttribute('aria-expanded'))lbl.setAttribute('aria-expanded',!f);
+   try{localStorage.setItem(key,f?'1':'')}catch(e){}};
  let f0=false;try{f0=!!localStorage.getItem(key)}catch(e){}
  fold(f0);lbl.onclick=()=>fold(!body.hidden);}
-foldable(document.querySelector('#svc-fold'),document.querySelector('#t'),'pp_fold_services');
+ foldable(document.querySelector('#svc-fold'),servicePanel,'pp_fold_services');
 /* theme picker: a chip naming the current theme opens a panel of named,
    grouped swatches. Tapping one applies it live and leaves the panel open
    so themes can be flipped through; the chip, a tap outside or Esc closes it.

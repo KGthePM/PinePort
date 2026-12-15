@@ -205,12 +205,27 @@ class WinGather(unittest.TestCase):
                          {4242: ("python.exe", 10.0, "")},
                          labels={6310: "PinePort UI"})
         self.assertEqual(rows[0]["name"], "PinePort UI")
+        self.assertEqual(rows[0]["process"], "python.exe")
 
     def test_sorted_by_rss_desc(self):
         rows = self._run(
             [(1, 100, False), (2, 200, False)],
             {1: ("a.exe", 10.0, ""), 2: ("b.exe", 500.0, "")})
         self.assertEqual([r["pid"] for r in rows], [2, 1])
+
+
+class LinuxGather(unittest.TestCase):
+    def test_label_keeps_original_process_name(self):
+        output = ('Netid State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\n'
+                  'tcp LISTEN 0 128 127.0.0.1:631 0.0.0.0:* users:(("cupsd",pid=80,fd=6))\n')
+        with mock.patch.object(pp, "ss_out", return_value=output), \
+             mock.patch.object(pp, "load_labels", return_value={631: "Local printing"}), \
+             mock.patch.object(pp, "mem_mb", return_value=10.0), \
+             mock.patch.object(pp, "cmdline", return_value=""), \
+             mock.patch.object(pp, "badge_ports", return_value=[]):
+            row, = pp.linux_gather()
+        self.assertEqual(row["name"], "Local printing")
+        self.assertEqual(row["process"], "cupsd")
 
 
 class WinKill(unittest.TestCase):

@@ -11,6 +11,7 @@ Listener overview for the box it runs on — what's running, on which ports, how
 - `pineports --web` — TLS-only web UI on `:6310` (systemd user service `pineports`, enabled)
   - Reachable over the LAN or a private VPN at `https://<hostname>:6310`; the page and login screen show the machine's hostname
   - Ports reachable off-box (TCP, not loopback-bound) are clickable links; hover a service name for its pid + command line
+  - Common background listeners are grouped under **System services**. Use **Hide** to move a row to **Hidden by you**, or **Unhide** in either section to return it to the main list. Choices are saved in your browser, including for services that are currently stopped.
   - Kill buttons hidden for system services (cupsd, avahi, tailscaled, AdGuardHome, systemd)
   - Stats bar: CPU/RAM/disk % with meters, load, uptime — read from `/proc` per poll, no daemons
   - Theme picker: midnight/forest/paper/plum/nord/gruvbox/dracula/solarized/phosphor/amber/contrast, plus four animated themes: Retro (CRT monitor), Departures (split-flap airport board; changed values flip, new ports show BOARDING), Wasteland (rusted riveted plate with falling ash and a flickering generator; new ports glow as SIGNAL) and Tetromino (8-bit Tetris well with a pixel font; each row gets a piece, new services drop in, a stopped one flashes and clears like a line, kill reads DROP, new ports NEXT). Saved in localStorage `pp_theme`

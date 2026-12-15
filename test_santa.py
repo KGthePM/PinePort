@@ -122,13 +122,13 @@ def t8():
     assert "data-fx=snow]::after" in pp.LOGIN_PAGE, "sleigh missing from LOGIN_PAGE"
 check(8, "sleigh CSS present in rendered PAGE and LOGIN_PAGE", t8)
 
-# 9. version bumped to 0.14.2 consistently (art fix = PATCH)
+# 9. version is at or beyond the sleigh fix and consistent
 def t9():
     version = (root / "VERSION").read_text(encoding="utf-8").strip()
-    assert version == "0.14.2", f"VERSION file is {version}, expected 0.14.2"
+    assert tuple(map(int, version.split("."))) >= (0, 14, 2), version
     assert pp.VERSION == version, "pp.VERSION != VERSION file"
     assert f"Version: {version}" in pp.PAGE, "footer version not updated"
-check(9, "VERSION is 0.14.2 everywhere", t9)
+check(9, "VERSION is at least the sleigh fix and consistent everywhere", t9)
 
 print("ALL CHECKS PASSED" if fail == 0 else f"{fail} CHECK(S) FAILED")
 raise SystemExit(1 if fail else 0)
