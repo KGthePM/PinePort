@@ -55,13 +55,20 @@ Listener overview for the box it runs on — what's running, on which ports, how
 - `pineports --web` — TLS-only web UI on `:6310` (systemd user service `pineports`, enabled)
   - Reachable over the LAN or a private VPN at `https://<hostname>:6310`; the page and login screen show the machine's hostname
   - Ports reachable off-box (TCP, not loopback-bound) are clickable links; hover a service name for its pid + command line
-  - Common background listeners are grouped under **System services**. Use **Hide** to move a row to **Hidden by you**, or **Unhide** in either section to return it to the main list. Choices are saved in your browser, including for services that are currently stopped.
+  - Common background listeners are grouped under **System services**. Use **Hide** to move a row to **Hidden by you**, or **Unhide** in either section to return it to the main list. Choices are shared across browsers and devices connected to the same PinePort host, including for services that are currently stopped.
   - Kill buttons hidden for system services (cupsd, avahi, tailscaled, AdGuardHome, systemd)
   - Stats bar: CPU/RAM/disk % with meters, load, uptime — read from `/proc` per poll, no daemons
-  - Theme picker: midnight/forest/paper/plum/nord/gruvbox/dracula/solarized/phosphor/amber/contrast, plus animated skins such as Retro (CRT monitor), Departures (split-flap airport board; changed values flip, new ports show BOARDING), Wasteland (rusted riveted plate with falling ash and a flickering generator; new ports glow as SIGNAL), and Tetromino (8-bit Tetris well with a pixel font; each row gets a piece, new services drop in, a stopped one flashes and clears like a line, kill reads DROP, new ports NEXT). **Tokyo Night** brings an illuminated Tokyo Tower, neon signs, gentle drizzle, and occasional kaiju sightings to the dashboard and PIN screen. With reduced motion, the kaiju stands still behind the skyline. Your selection is saved in localStorage `pp_theme`.
+  - Theme picker: midnight/forest/paper/plum/nord/gruvbox/dracula/solarized/phosphor/amber/contrast, plus animated skins such as Retro (CRT monitor), Departures (split-flap airport board; changed values flip, new ports show BOARDING), Wasteland (rusted riveted plate with falling ash and a flickering generator; new ports glow as SIGNAL), and Tetromino (8-bit Tetris well with a pixel font; each row gets a piece, new services drop in, a stopped one flashes and clears like a line, kill reads DROP, new ports NEXT). **Tokyo Night** brings an illuminated Tokyo Tower, neon signs, gentle drizzle, and occasional kaiju sightings to the dashboard and PIN screen. With reduced motion, the kaiju stands still behind the skyline. The theme is shared across devices; **Auto** still follows each device’s light/dark setting.
   - Authenticated settings panel: change the dashboard PIN; on Windows, enable or disable hidden launch at sign-in using the same managed shortcut as the desktop settings launcher
   - Add-on system: `_find_addons()` probes PATH at startup (`shutil.which`); found tool → card + `/api/addon/<name>` route, absent → quietly skipped. Contract: CLI prints JSON, supports `--cached` (fast, no network) and bare invocation (live, own cooldowns). Registry in `ADDONS` dict; renderers in `CARD_RENDER` (generic JSON dump fallback). First add-on: [Needle](https://github.com/KGthePM/Needle) (AI usage gauge). Second: `pineports-docker` (real container CPU/RAM via `docker stats --no-stream`). Third: `pineports-gpu` (GPU util %, VRAM used/total, temp, power, fan via `nvidia-smi`; NVIDIA driver required — absent → card skipped).
   - New-listener badge: ports first seen < 24h ago get a `new` badge — labeled ports and ephemeral ports (≥ 32768, VS Code/Firefox) are exempt. History in `~/.config/pineports-seen.json`.
+
+PinePort stores the shared theme and service visibility in `~/.config/pineports-ui.json`
+on Linux or `%APPDATA%\pineports\pineports-ui.json` on Windows. After upgrading from
+browser-local preferences, open the dashboard first in the browser whose choices
+you want to keep. The first signed-in browser with a non-default theme or visibility
+choices imports them if the host has no preferences yet. Collapsed sections stay
+browser-local.
 
 ## Install
 

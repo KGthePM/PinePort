@@ -49,7 +49,7 @@ except ImportError:
 # Windows keeps the same filenames under %APPDATA%\pineports\; Linux keeps
 # ~/.config/ as before. One base dir, computed once.
 IS_WIN = sys.platform == "win32"
-VERSION = "0.16.0"
+VERSION = "0.17.0"
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 WINDOWS_MANAGER = os.path.join(ROOT_DIR, "windows", "pineports.ps1")
 
@@ -63,6 +63,7 @@ def CONFIG_PATH(fname):
 
 LABELS = CONFIG_PATH("pineports-labels.conf")
 PIN_FILE = CONFIG_PATH("pineports-pin")
+UI_PREFERENCES_FILE = CONFIG_PATH("pineports-ui.json")
 CA_KEY_FILE = CONFIG_PATH("pineports-ca.key")
 CA_CERT_FILE = CONFIG_PATH("pineports-ca.crt")
 TLS_KEY_FILE = CONFIG_PATH("pineports-tls.key")
@@ -1409,9 +1410,72 @@ function paint(t){if(t==='auto')t=LIGHT.matches?'paper':'midnight';
   for(const[k,v]of Object.entries(th))if(k[0]!=='_')s.setProperty('--'+k,v);
   if(th._fx)h.dataset.fx=th._fx;else delete h.dataset.fx;
   const m=document.querySelector('meta[name=theme-color]');if(m)m.content=th._bar||th.bg;}
-let theme='midnight';try{theme=localStorage.getItem('pp_theme')||'midnight'}catch(e){}
-if(theme!=='auto'&&!THEMES[theme])theme='midnight';
+function isTheme(t){return t==='auto'||Object.hasOwn(THEMES,t)}
+const savedTheme='__SAVED_THEME__',hasSharedTheme=isTheme(savedTheme);
+let theme=hasSharedTheme?savedTheme:'midnight';
+if(!hasSharedTheme){
+ try{const t=localStorage.getItem('pp_theme');if(isTheme(t))theme=t}catch(e){}
+}
 paint(theme);LIGHT.addEventListener('change',()=>{if(theme==='auto')paint('auto')});"""
+
+THEME_NAMES = {"auto", *re.findall(r"^(\w+):\{", THEMES_JS, re.MULTILINE)}
+_ui_preferences_lock = threading.Lock()
+
+
+def _valid_theme(theme):
+    return isinstance(theme, str) and theme in THEME_NAMES
+
+
+def _valid_service_visibility(visibility):
+    return isinstance(visibility, dict) and all(
+        value is True or (
+            isinstance(value, dict) and isinstance(value.get("name"), str)
+            and isinstance(value.get("ports"), list)
+            and all(type(port) is int and 0 <= port <= 65535 for port in value["ports"]))
+        for value in visibility.values())
+
+
+def _read_ui_preferences():
+    try:
+        with open(UI_PREFERENCES_FILE, encoding="utf-8") as f:
+            preferences = json.load(f)
+    except FileNotFoundError:
+        return None
+    except ValueError as ex:
+        raise RuntimeError("invalid dashboard preferences file") from ex
+    if (not isinstance(preferences, dict)
+            or not _valid_theme(preferences.get("theme"))
+            or not _valid_service_visibility(preferences.get("service_visibility"))):
+        raise RuntimeError("invalid dashboard preferences file")
+    return preferences
+
+
+def read_ui_preferences():
+    with _ui_preferences_lock:
+        return _read_ui_preferences()
+
+
+def update_ui_preferences(change):
+    """Merge an edit, or import the first browser's choices into an empty store."""
+    theme = change.get("theme", "midnight")
+    visibility = change.get("service_visibility", {})
+    importing = change.get("import", False)
+    if (not _valid_theme(theme) or not _valid_service_visibility(visibility)
+            or not isinstance(importing, bool)
+            or not ({"theme", "service_visibility"} & change.keys())):
+        raise ValueError("invalid dashboard preferences")
+    with _ui_preferences_lock:
+        preferences = _read_ui_preferences()
+        if preferences is not None and importing:
+            return preferences
+        if preferences is None:
+            preferences = {"theme": "midnight", "service_visibility": {}}
+        if "theme" in change:
+            preferences["theme"] = theme
+        preferences["service_visibility"].update(visibility)
+        _atomic_write(UI_PREFERENCES_FILE,
+                      json.dumps(preferences, indent=2).encode("ascii") + b"\n")
+        return preferences
 
 # Home-screen / tab icon: 180px PNG (what iOS "Add to Home Screen" wants; it
 # rounds the corners itself), embedded so the tool stays one file.
@@ -2779,6 +2843,7 @@ border-radius:3px;vertical-align:middle;margin-left:.35rem;overflow:hidden}
 .warn i{background:var(--warn)}.crit i{background:var(--kill)}
 /* theme picker and settings */
 #controls{display:flex;align-items:flex-start;gap:.5rem;margin:0 0 .8rem}
+#preferences-status:not(:empty){margin:0 0 .8rem;color:var(--kill);font-size:.75rem}
 #theme{margin:0;flex:1;min-width:0}
 #theme button,#schip{display:inline-flex;align-items:center;gap:.45rem;background:transparent;color:var(--fg);
 border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem .3rem .4rem;font-size:.8rem}
@@ -2848,6 +2913,7 @@ __TOKYO_SCENE__
 <h1 data-host="__HOST__" data-lines="0">PinePorts — what's running on __HOST__</h1>
 <div id=controls><div id=theme><button id=tchip aria-expanded=false aria-controls=tpanel><span class=sw></span><span class=tn></span><span class=car>▼</span></button>
 <div id=tpanel hidden></div></div><button id=schip aria-expanded=false aria-controls=spanel>⚙ settings</button></div>
+<div id=preferences-status role=status></div>
 <div id=spanel hidden>
 <section id=startup-setting hidden><h2>Windows startup</h2><div class=srow><span id=startup-state></span><button id=startup-toggle type=button></button></div></section>
 <section id=auto-update-setting hidden><h2>Automatic updates</h2><div class=srow><span>Install updates when PinePort starts.</span>
@@ -2889,35 +2955,57 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
  const serviceKey=s=>JSON.stringify([processName(s),s.ports]);
  const servicePanel=document.querySelector('#service-panel'),tb=document.querySelector('#t tbody'),
   systemGroup=document.querySelector('#system-services'),hiddenGroup=document.querySelector('#hidden-services');
- const VISIBILITY_PREFIX='pp_service_visibility:';
- const serviceVisibility=new Map();  // true = explicitly visible; {name, ports} = manually hidden
- let serviceRows=[];
- function readServiceVisibility(key,value){
-  const id=key.slice(VISIBILITY_PREFIX.length);
-  let saved;try{saved=JSON.parse(value)}catch(e){}
-  if(saved===true||(typeof saved?.name==='string'&&Array.isArray(saved.ports)&&saved.ports.every(Number.isInteger))){
-   serviceVisibility.set(id,saved);
-  }else{
-   serviceVisibility.delete(id);
+  // true = explicitly visible; {name, ports} = manually hidden
+  let serviceVisibility=new Map(),serviceRows=[];
+  const preferencesStatus=document.querySelector('#preferences-status');
+  let preferenceReadId=0,pendingPreferenceWrites=0,preferencesWrite=Promise.resolve(),preferencesWriteError='';
+  function legacyVisibility(){
+   const prefix='pp_service_visibility:',visibility=Object.create(null);
+   try{
+    for(const key of Object.keys(localStorage)){
+     if(!key.startsWith(prefix))continue;
+     let saved;try{saved=JSON.parse(localStorage.getItem(key))}catch(e){continue}
+     if(saved===true||(typeof saved?.name==='string'&&Array.isArray(saved.ports)
+       &&saved.ports.every(p=>Number.isInteger(p)&&p>=0&&p<=65535))){
+      visibility[key.slice(prefix.length)]=saved;
+     }
+    }
+   }catch(e){}
+   return visibility;
   }
- }
- try{
-  for(const key of Object.keys(localStorage)){
-   if(key.startsWith(VISIBILITY_PREFIX))readServiceVisibility(key,localStorage.getItem(key));
+  function applyPreferences(preferences){
+   if(preferences.theme!==theme)applyTheme(preferences.theme);
+   serviceVisibility=new Map(Object.entries(preferences.service_visibility));
   }
- }catch(e){}
- window.addEventListener('storage',e=>{
-  if(e.storageArea!==localStorage)return;
-  if(e.key===null)serviceVisibility.clear();
-  else if(e.key.startsWith(VISIBILITY_PREFIX))readServiceVisibility(e.key,e.newValue);
-  else return;
-  renderServices();
- });
+  function savePreferences(change){
+   // Serialize this tab's edits and ignore polls that could predate a save.
+   pendingPreferenceWrites++;
+   preferenceReadId++;
+   preferencesWrite=preferencesWrite.then(async()=>{
+    const preferences=await apiJson('/api/settings/ui',{method:'POST',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify(change)});
+    applyPreferences(preferences);
+    renderServices();
+    preferencesWriteError='';
+    preferencesStatus.textContent='';
+    return true;
+   }).catch(e=>{
+    preferencesWriteError='Could not save dashboard preferences: '+e.message;
+    preferencesStatus.textContent=preferencesWriteError;
+    return false;
+   }).finally(()=>{pendingPreferenceWrites--});
+   return preferencesWrite;
+  }
+  function syncPreferences(data){
+   const message=data.ui_preferences_error||preferencesWriteError;
+   if(preferencesStatus.textContent!==message)preferencesStatus.textContent=message;
+   if(data.ui_preferences)applyPreferences(data.ui_preferences);
+  }
  function visibilityButton(s,key,action){
   return `<button type=button data-service-action="${action}" data-service-key="${esc(key)}"
    aria-label="${action} ${esc(s.name)} (${s.ports.join(', ')})">${action}</button>`;
  }
- servicePanel.addEventListener('click',e=>{
+ servicePanel.addEventListener('click',async e=>{
   const button=e.target.closest('button[data-service-action]');
   if(!button)return;
   const key=button.dataset.serviceKey,hide=button.dataset.serviceAction==='Hide';
@@ -2929,12 +3017,14 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
    const name=!s.process&&s.name==='pid '+s.pid?'Unknown process':s.name;
    saved={name,ports:s.ports};
   }
-  serviceVisibility.set(key,saved);
-  try{localStorage.setItem(VISIBILITY_PREFIX+key,JSON.stringify(saved))}catch(e){}
-  renderServices();
-  group.querySelector('summary').focus({preventScroll:true});
- });
-function applyTheme(t){theme=t;try{localStorage.setItem('pp_theme',t)}catch(e){}
+   button.disabled=true;
+   if(await savePreferences({service_visibility:{[key]:saved}})){
+    group.querySelector('summary').focus({preventScroll:true});
+   }else{
+    button.disabled=false;
+   }
+  });
+function applyTheme(t){theme=t;
  paint(t);
  document.querySelectorAll('#tpanel button').forEach(el=>el.classList.toggle('sel',el.dataset.t===t));
  document.querySelector('#tchip .sw').style.background=swatch(t);
@@ -2946,7 +3036,9 @@ function meter(pct){const cls=pct>90?'crit':pct>75?'warn':'';
 let lines=0;   /* rows the tetromino skin has cleared / the saucer has abducted / molten has melted / felt has folded this visit */
 async function refresh(){
  const h=document.documentElement;h.classList.add('io');setTimeout(()=>h.classList.remove('io'),200);
- const r=await fetch('/api/services');const d=await r.json();
+ const preferenceRead=pendingPreferenceWrites?null:++preferenceReadId;
+ const r=await fetch('/api/services',{cache:'no-store'});const d=await r.json();
+ if(preferenceRead===preferenceReadId)syncPreferences(d);
  const st=d.stats,sb=document.querySelector('#stats');
  const gpuEls=[...sb.querySelectorAll('.gpu-chip')],
   prev=[...sb.querySelectorAll('.meter i')].filter(i=>!i.closest('.gpu-chip')).map(i=>i.style.width);
@@ -3062,7 +3154,7 @@ tpanel.innerHTML=[['Colors',['auto',...names.filter(t=>!GLOW.includes(t)&&!THEME
  ['Glow',names.filter(t=>GLOW.includes(t))],['Skins ✦',names.filter(t=>THEMES[t]._fx)]]
  .filter(([,ts])=>ts.length).map(([g,ts])=>`<h3>${g}</h3><div class=tg>`+ts.map(t=>
   `<button data-t="${t}" title="${t==='auto'?'follows your OS light/dark setting':themeLabel(t)}"><span class=sw style="background:${swatch(t)}"></span><span class=tn>${themeLabel(t)}</span></button>`).join('')+'</div>').join('');
-tpanel.querySelectorAll('button').forEach(el=>el.onclick=()=>applyTheme(el.dataset.t));
+tpanel.querySelectorAll('button').forEach(el=>el.onclick=()=>savePreferences({theme:el.dataset.t}));
  const schip=document.querySelector('#schip'),spanel=document.querySelector('#spanel'),
   startupSetting=document.querySelector('#startup-setting'),startupState=document.querySelector('#startup-state'),
   startupToggle=document.querySelector('#startup-toggle'),autoUpdateSetting=document.querySelector('#auto-update-setting'),
@@ -3174,6 +3266,14 @@ document.addEventListener('click',e=>{
  if(!spanel.hidden&&!e.target.closest('#spanel')&&!e.target.closest('#schip'))openSettings(false)});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){openPicker(false);openSettings(false)}});
 applyTheme(theme);
+if(!hasSharedTheme){
+ const visibility=legacyVisibility();
+ // Older pages wrote "midnight" even when nobody picked a theme.
+ if(theme!=='midnight'||Object.keys(visibility).length){
+  serviceVisibility=new Map(Object.entries(visibility));
+  savePreferences({import:true,theme,service_visibility:visibility});
+ }
+}
 /* add-ons — each registered one gets a card; built generically */
 function fmtLeft(s){if(s==null)return'';const h=Math.floor(s/3600),m=Math.floor(s%3600/60);
  if(s>=86400)return Math.floor(s/86400)+'d '+h%24+'h';
@@ -3323,6 +3423,14 @@ class Handler(BaseHTTPRequestHandler):
     def _send_json(self, code, data):
         self._send(code, json.dumps(data), "application/json")
 
+    def _send_dashboard(self, page):
+        try:
+            preferences = read_ui_preferences()
+        except (OSError, RuntimeError):
+            preferences = None
+        theme = preferences["theme"] if preferences else ""
+        self._send(200, page.replace("__SAVED_THEME__", theme))
+
     def _read_json(self, limit=4096):
         try:
             length = int(self.headers.get("Content-Length", 0))
@@ -3367,16 +3475,19 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/update":
                 self._send_json(403, {"error": "not authorized"})
             else:
-                self._send(200, LOGIN_PAGE)
+                self._send_dashboard(LOGIN_PAGE)
             return
         if self.path == "/" or self.path.startswith("/index"):
-            self._send(200, PAGE.replace("__ADDONS__", json.dumps(sorted(ADDONS))))
+            self._send_dashboard(PAGE.replace("__ADDONS__", json.dumps(sorted(ADDONS))))
         elif self.path == "/api/services":
             g = gather()
-            self._send(200, json.dumps(
-                {"services": g, "total": sum(e["rss"] or 0 for e in g),
-                  "stats": sys_stats()}),
-                "application/json")
+            data = {"services": g, "total": sum(e["rss"] or 0 for e in g),
+                    "stats": sys_stats()}
+            try:
+                data["ui_preferences"] = read_ui_preferences()
+            except (OSError, RuntimeError):
+                data["ui_preferences_error"] = "Could not load dashboard preferences from the host."
+            self._send_json(200, data)
         elif self.path == "/api/settings":
             self._send_json(200, settings_snapshot())
         elif self.path == "/api/update":
@@ -3441,6 +3552,21 @@ class Handler(BaseHTTPRequestHandler):
         if not check_auth(self):
             self._drain_body()
             self._send(403, "not authorized", "text/plain")
+            return
+        if self.path == "/api/settings/ui":
+            if self.headers.get_content_type() != "application/json":
+                self._drain_body()
+                self._send_json(415, {"error": "expected an application/json request"})
+                return
+            try:
+                preferences = update_ui_preferences(self._read_json(limit=8 * 1024 * 1024))
+            except ValueError:
+                self._send_json(400, {"error": "invalid dashboard preferences"})
+                return
+            except (OSError, RuntimeError) as ex:
+                self._send_json(500, {"error": str(ex)})
+                return
+            self._send_json(200, preferences)
             return
         if self.path == "/api/update":
             # JSON requests from another browser origin require a CORS preflight.

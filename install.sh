@@ -66,9 +66,9 @@ uninstall() {
     if is_our_wrapper "$BIN/ports"; then rm -f "$BIN/ports"
     else warn "Left $BIN/ports alone (not PinePort's wrapper)"; fi
 
-    if ask_yn "Also delete your PIN, HTTPS identity, labels, port history and update setting in $CONF?"; then
+    if ask_yn "Also delete your PIN, HTTPS identity, labels, port history and dashboard settings in $CONF?"; then
         rm -f "$PIN_FILE" "$CONF/pineports-labels.conf" \
-              "$CONF/pineports-auto-update" \
+              "$CONF/pineports-auto-update" "$CONF/pineports-ui.json" \
               "$CONF/pineports-seen.json" "$CONF/pineports-seen.json.tmp" \
               "$CONF/pineports-ca.key" "$CONF/pineports-ca.crt" \
               "$CONF/pineports-tls.key" "$CONF/pineports-tls.crt"

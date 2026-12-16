@@ -606,6 +606,59 @@ class HTTPS(unittest.TestCase):
                     thread.join(timeout=5)
 
 
+class DashboardPreferences(unittest.TestCase):
+    def test_first_browser_imports_and_later_browsers_share_edits(self):
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(pp, "UI_PREFERENCES_FILE", os.path.join(td, "ui.json")), \
+             mock.patch.object(pp, "pin_hash", return_value="current"), \
+             mock.patch.dict(pp.SESSIONS, {"desktop": "current", "phone": "current"}), \
+             mock.patch.object(pp, "gather", return_value=[]), \
+             mock.patch.object(pp, "sys_stats", return_value={}), \
+             pp.ThreadingHTTPServer(("127.0.0.1", 0), pp.Handler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+
+            def request(path, session=None, change=None):
+                headers = {"Cookie": f"ports_auth={session}"} if session else {}
+                body = None
+                if change is not None:
+                    headers["Content-Type"] = "application/json"
+                    body = json.dumps(change)
+                with closing(http.client.HTTPConnection(*server.server_address, timeout=10)) as conn:
+                    conn.request("POST" if body is not None else "GET", path, body, headers)
+                    response = conn.getresponse()
+                    return response.status, response.read()
+
+            settings = "/api/settings/ui"
+            worker = '["worker",[9000]]'
+            dhcp = '["svchost",[68]]'
+            imported = {"theme": "tokyo", "service_visibility": {
+                worker: {"name": "Worker", "ports": [9000]}, dhcp: True}}
+            try:
+                self.assertEqual(request(settings, change=imported)[0], 403)
+                self.assertIsNone(json.loads(request("/api/services", "phone")[1])["ui_preferences"])
+                self.assertEqual(request(settings, "desktop", {"theme": "constructor"})[0], 400)
+                self.assertEqual(request(settings, "desktop", {**imported, "import": True})[0], 200)
+
+                status, payload = request(settings, "phone", {"theme": "paper", "import": True})
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(payload), imported)
+                login_page = request("/")[1]
+                self.assertTrue(b"const savedTheme='tokyo'" in login_page,
+                                "the login page should use the shared theme")
+
+                self.assertEqual(request(settings, "phone", {"theme": "auto"})[0], 200)
+                self.assertEqual(request(settings, "desktop", {"service_visibility": {worker: True}})[0], 200)
+                expected = {"theme": "auto", "service_visibility": {worker: True, dhcp: True}}
+                payload = request("/api/services", "phone")[1]
+                self.assertEqual(json.loads(payload)["ui_preferences"], expected)
+                with open(pp.UI_PREFERENCES_FILE, encoding="utf-8") as f:
+                    self.assertEqual(json.load(f), expected)
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+
+
 class WindowsStartupSettings(unittest.TestCase):
     def test_linux_snapshot_hides_startup(self):
         with mock.patch.object(pp, "IS_WIN", False), \
