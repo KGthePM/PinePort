@@ -1,8 +1,52 @@
-# PinePort
+<h1 align="center">PinePort</h1>
+
+<p align="center"><b>See what's running on your computer, on which ports and how much RAM it uses, from your phone, and stop any of it with one tap.</b></p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/github/license/KGthePM/PinePort"></a>
+  <img alt="Linux, Windows" src="https://img.shields.io/badge/platforms-Linux%20%7C%20Windows-2ea44f">
+  <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-3776AB">
+  <a href="https://github.com/KGthePM/PinePort/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/KGthePM/PinePort?style=social"></a>
+</p>
+
+<p align="center"><img src="docs/pineport-demo.gif" alt="PinePort dashboard cycling through its themes on a phone-sized screen" width="300"></p>
+
+<p align="center">
+  <img src="docs/pineport-themes/departures.png" alt="Departures theme" width="110">
+  <img src="docs/pineport-themes/tetromino.png" alt="Tetromino theme" width="110">
+  <img src="docs/pineport-themes/saucer.png" alt="Saucer theme" width="110">
+  <img src="docs/pineport-themes/felt.png" alt="Felt theme" width="110">
+  <img src="docs/pineport-themes/alpine.png" alt="Alpine theme" width="110">
+  <img src="docs/pineport-themes/retro.png" alt="Retro theme" width="110">
+  <br><sub>6 of 20 themes. See them all in <a href="docs/pineport-themes">docs/pineport-themes</a>.</sub>
+</p>
+
+- **One page, every listener:** each service with its RAM, its ports and a kill button. Docker ports stop the container.
+- **Made for your phone:** a PIN-protected HTTPS dashboard you can open over your LAN or Tailscale.
+- **Live system stats:** CPU, RAM, disk, load, uptime and network, read straight from the system with no extra daemons.
+- **Spot newcomers:** ports that appeared in the last 24 hours get a `new` badge.
+- **Add-ons:** AI usage from [Needle](https://github.com/KGthePM/Needle), Docker container stats and NVIDIA GPU stats show up as cards when they're installed.
+- **Free and open source (MIT).**
+
+## Quick install
+
+```bash
+# Linux (Python 3.11+)
+git clone https://github.com/KGthePM/PinePort.git && cd PinePort && ./install.sh
+```
+
+```powershell
+# Windows (Python 3.11+), from PowerShell
+git clone https://github.com/KGthePM/PinePort.git; cd PinePort
+python -m pip install --upgrade -r requirements.txt
+.\open-pineports.cmd
+```
+
+Then open `https://<your-computer>:6310` and sign in with your PIN. Full setup for each platform is below.
+
+---
 
 Listener overview for the box it runs on — what's running, on which ports, how much RAM it's eating — plus one-keystroke kills. Runs on **Linux and Windows**. Née `ports`, renamed `pineports`.
-
-![PinePort web UI](docs/screenshot.png)
 
 ## What it does
 
