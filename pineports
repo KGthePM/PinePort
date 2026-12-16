@@ -49,7 +49,7 @@ except ImportError:
 # Windows keeps the same filenames under %APPDATA%\pineports\; Linux keeps
 # ~/.config/ as before. One base dir, computed once.
 IS_WIN = sys.platform == "win32"
-VERSION = "0.17.0"
+VERSION = "0.18.0"
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 WINDOWS_MANAGER = os.path.join(ROOT_DIR, "windows", "pineports.ps1")
 
@@ -136,9 +136,18 @@ def settings_snapshot():
             startup = {"supported": True, "enabled": windows_startup("status")}
         except StartupError as ex:
             startup["error"] = str(ex)
-    return {"windows": IS_WIN, "startup": startup,
-            "auto_update": {"supported": update_supported(),
-                            "enabled": auto_update_enabled()}}
+    snapshot = {"windows": IS_WIN, "startup": startup,
+                "auto_update": {"supported": update_supported(),
+                                "enabled": auto_update_enabled()}}
+    checkout_version, installed_version = checkout_installed_divergence()
+    if checkout_version:
+        snapshot["split_brain"] = {
+            "checkout": checkout_version, "installed": installed_version,
+            "message": f"The PinePort checkout is {checkout_version} but this "
+                       f"dashboard still runs {installed_version}. A manual git "
+                       "pull doesn't update the running service — use the "
+                       "update button or run install.sh."}
+    return snapshot
 
 # ---------- dashboard updates ----------
 UPDATE_REPO = "https://github.com/KGthePM/PinePort.git"
@@ -184,6 +193,134 @@ def run_update_command(args, *, cwd=None, timeout=90):
     return result.stdout
 
 
+def checkout_installed_divergence():
+    """(checkout_version, installed_version) when a ~/PinePort checkout sits at
+    a different version than this installed copy, else (None, None).
+
+    A manual `git pull` updates the checkout but not the installed copy the
+    service runs, and nothing else notices the two drifting apart (the
+    0.17.0-vs-0.15.2 split-brain). Surfaced via /api/settings so the dashboard
+    can tell the user to run the updater or install.sh.
+    """
+    if IS_WIN:
+        return None, None
+    checkout = Path.home() / "PinePort"
+    if not (checkout / "pineports").is_file():
+        return None, None
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(checkout), "show", "HEAD:VERSION"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+        if result.returncode:
+            return None, None
+        checkout_version = result.stdout.strip()
+        version_parts(checkout_version)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None, None
+    if version_parts(checkout_version) == version_parts(VERSION):
+        return None, None
+    return checkout_version, VERSION
+
+
+def health_check_installed(venv_python):
+    """Smoke-test the freshly installed copy in a subprocess BEFORE the service
+    restarts into it. A broken push must never take a working instance down:
+    on failure the old copy is still on disk and still running."""
+    probe = ("import importlib.machinery, importlib.util, sys;"
+             "loader=importlib.machinery.SourceFileLoader("
+             "'pineports_health', sys.argv[1]);"
+             "spec=importlib.util.spec_from_loader('pineports_health', loader);"
+             "module=importlib.util.module_from_spec(spec);"
+             "loader.exec_module(module);"
+             "sys.exit(0 if module.VERSION else 1)")
+    script = Path.home() / ".local" / "bin" / "pineports"
+    try:
+        result = subprocess.run(
+            [str(venv_python), "-c", probe, str(script)],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as ex:
+        raise RuntimeError(f"the updated copy failed to load: {ex}") from ex
+    if result.returncode:
+        detail = (result.stderr.strip() or result.stdout.strip())[-1500:]
+        raise RuntimeError(
+            "the updated copy failed to load — update aborted, the previous "
+            f"version stays running: {detail or 'unknown error'}")
+
+
+def rollback_installed():
+    """Restore the previous installed copy (kept by install.sh) and restart.
+
+    The restart is synchronous (no --no-block) so a failed rollback restart
+    propagates to the caller instead of silently leaving the service down."""
+    previous = Path.home() / ".local" / "bin" / ".pineports.prev"
+    installed = Path.home() / ".local" / "bin" / "pineports"
+    if not previous.is_file():
+        raise RuntimeError(
+            "no .pineports.prev backup was kept for this update — restore "
+            "the previous copy manually or reinstall with install.sh")
+    shutil.copy2(previous, installed)
+    run_update_command(["systemctl", "--user", "restart", "pineports"],
+                       timeout=30)
+
+
+# Detached process that survives the service restart (systemctl kills the
+# updater thread's process, so nothing inside it can observe the restart
+# outcome). Watches is-active for 45s; if the freshly restarted service stays
+# down for 5s, restores the previous copy and restarts it. Exits silently the
+# moment the service is active again.
+ROLLBACK_WATCHER = r"""
+import subprocess, sys, time
+from pathlib import Path
+import shutil
+deadline = time.monotonic() + 45
+down_since = None
+while time.monotonic() < deadline:
+    try:
+        result = subprocess.run(
+            ["systemctl", "--user", "is-active", "pineports"],
+            capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        result = None
+    if result is not None and result.stdout.strip() == "active":
+        sys.exit(0)
+    down_since = down_since or time.monotonic()
+    if time.monotonic() - down_since >= 5:
+        previous = Path.home() / ".local" / "bin" / ".pineports.prev"
+        installed = Path.home() / ".local" / "bin" / "pineports"
+        if previous.is_file():
+            shutil.copy2(previous, installed)
+            try:
+                subprocess.run(["systemctl", "--user", "restart", "pineports"],
+                               capture_output=True, timeout=30)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        sys.exit(0)
+    time.sleep(1)
+"""
+
+
+def _service_active():
+    try:
+        result = subprocess.run(
+            ["systemctl", "--user", "is-active", "pineports"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.stdout.strip() == "active"
+
+
+def _spawn_rollback_watcher():
+    if IS_WIN:
+        return
+    try:
+        subprocess.Popen(
+            [sys.executable, "-c", ROLLBACK_WATCHER],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass  # best effort; install.sh still keeps the .prev copy for manual use
+
+
 def install_update(version):
     def verify_download(value):
         if value.strip() != version:
@@ -197,6 +334,9 @@ def install_update(version):
             verify_download((source / "VERSION").read_text(encoding="ascii"))
             run_update_command(["bash", str(source / "install.sh"), "--update"],
                                cwd=source, timeout=240)
+            if not update_supported():  # defensive; always true on this path
+                raise RuntimeError("Dashboard updates are unavailable.")
+            health_check_installed(Path.home() / ".local/share/pineports/venv/bin/python")
         else:
             def git(*args):
                 return run_update_command(["git", *args], cwd=ROOT_DIR)
@@ -238,7 +378,9 @@ def install_update(version):
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW)
     else:
-        run_update_command(["systemctl", "--user", "--no-block", "restart", "pineports"])
+        _spawn_rollback_watcher()
+        run_update_command(["systemctl", "--user", "restart", "pineports"],
+                           timeout=30)
 
 
 class DashboardUpdater:
@@ -272,7 +414,16 @@ class DashboardUpdater:
             if self.restart_deadline and time.monotonic() >= self.restart_deadline:
                 self.running = False
                 self.restart_deadline = 0
-                self.error = "PinePort did not restart. Try again or restart it on the host."
+                self.check_after = 0  # re-arm the availability check
+                try:
+                    rollback_installed()
+                    self.error = ("PinePort did not restart after the update. "
+                                  "The previous version was rolled back — "
+                                  "check journalctl and try again.")
+                except (OSError, RuntimeError, subprocess.SubprocessError) as ex:
+                    self.error = (f"PinePort did not restart and rollback "
+                                  f"failed ({ex}). Restore it on the host: "
+                                  "~/.local/bin/.pineports.prev")
             available = self.check() if update_supported() else None
             return {"available": available, "updating": self.running, "error": self.error}
 
@@ -313,13 +464,30 @@ class DashboardUpdater:
         try:
             install_update(version)
         except (OSError, ValueError, subprocess.SubprocessError, RuntimeError) as ex:
+            # A failed restart lands here (the update thread may already be
+            # dead if systemd killed us mid-restart — the detached rollback
+            # watcher spawned just before the restart covers that case). If
+            # the service is genuinely down, roll back from this thread now.
             with self.lock:
                 self.error = f"Update failed: {ex}"
                 self.running = False
                 self.check_after = 0
-        else:
-            with self.lock:
-                self.restart_deadline = time.monotonic() + 30
+            if not _service_active():
+                try:
+                    rollback_installed()
+                    with self.lock:
+                        self.error = ("PinePort did not restart after the "
+                                      "update. The previous version was "
+                                      "rolled back — check journalctl "
+                                      "and try again.")
+                except (OSError, RuntimeError, subprocess.SubprocessError) as rb_ex:
+                    with self.lock:
+                        self.error = (f"Update failed and rollback failed "
+                                      f"({rb_ex}). Restore it on the host: "
+                                      "~/.local/bin/.pineports.prev")
+            return
+        with self.lock:
+            self.restart_deadline = time.monotonic() + 30
 
 
 UPDATER = DashboardUpdater()
@@ -3225,13 +3393,14 @@ async function apiJson(url,options){
  async function loadSettings(){
   settingsMessage('');
   try{const data=await apiJson('/api/settings',{cache:'no-store'});
+   if(data.split_brain)settingsMessage(data.split_brain.message,true);
    autoUpdateSetting.hidden=!data.auto_update?.supported;
    if(!autoUpdateSetting.hidden)renderAutoUpdate(data.auto_update);
    if(!data.windows){startupSetting.hidden=true;return}
   startupSetting.hidden=false;
   if(data.startup&&data.startup.supported)renderStartup(data.startup);
   else{startupState.textContent=data.startup&&data.startup.error||'Startup setting unavailable';startupToggle.hidden=true;}}
- catch(e){settingsMessage(e.message,true)}}
+catch(e){settingsMessage(e.message,true)}}
 function openPicker(o){tpanel.hidden=!o;tchip.setAttribute('aria-expanded',o);if(o)openSettings(false)}
 function openSettings(o){spanel.hidden=!o;schip.setAttribute('aria-expanded',o);if(o){openPicker(false);loadSettings()}}
 tchip.onclick=()=>openPicker(tpanel.hidden);

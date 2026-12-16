@@ -129,6 +129,8 @@ deploy_files() (
             cp -a -- "$BIN/$file" "$bin_stage/old/$file"
         fi
     done
+    # Keep the previous main copy for the updater's auto-rollback.
+    if [[ -s $BIN/pineports ]]; then cp -a -- "$BIN/pineports" "$BIN/.pineports.prev"; fi
     if [[ -e $UNIT_DIR/pineports.service || -L $UNIT_DIR/pineports.service ]]; then
         cp -a -- "$UNIT_DIR/pineports.service" "$unit_stage/old"
     fi
