@@ -68,7 +68,7 @@ uninstall() {
 
     if ask_yn "Also delete your PIN, HTTPS identity, labels, port history and dashboard settings in $CONF?"; then
         rm -f "$PIN_FILE" "$CONF/pineports-labels.conf" \
-              "$CONF/pineports-auto-update" "$CONF/pineports-ui.json" \
+              "$CONF/pineports-auto-update" "$CONF/pineports-ui.json" "$CONF/pineports-update-status.json" \
               "$CONF/pineports-seen.json" "$CONF/pineports-seen.json.tmp" \
               "$CONF/pineports-ca.key" "$CONF/pineports-ca.crt" \
               "$CONF/pineports-tls.key" "$CONF/pineports-tls.crt"
