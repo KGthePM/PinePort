@@ -49,7 +49,7 @@ except ImportError:
 # Windows keeps the same filenames under %APPDATA%\pineports\; Linux keeps
 # ~/.config/ as before. One base dir, computed once.
 IS_WIN = sys.platform == "win32"
-VERSION = "0.15.2"
+VERSION = "0.16.0"
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 WINDOWS_MANAGER = os.path.join(ROOT_DIR, "windows", "pineports.ps1")
 
@@ -1397,16 +1397,18 @@ molten:{bg:'#1a0814',fg:'#f6e3d6',dim:'#a98a9c',line:'#3d1a30',accent:'#ff8a3d',
 felt:{bg:'#0c3a25',fg:'#f3ead3',dim:'#9fbba6',line:'#1f5a3c',accent:'#d9b45a',kill:'#e0524a',killbg:'#3a1512',barbg:'#082b1a',warn:'#f0d58a',warnbg:'#3a3212',
  _fx:'felt',_bar:'#0c3a25',_dot:'radial-gradient(circle,#c8332b 0 15%,transparent 19%),linear-gradient(#f3ead3,#f3ead3) 50%/44% 62% no-repeat,#0f4a2e'},
 alpine:{bg:'#0d1522',fg:'#eef4fb',dim:'#7d8fa6',line:'#22334c',accent:'#ffb35c',kill:'#e57373',killbg:'#33222a',barbg:'#16233a',warn:'#e0b34d',warnbg:'#4a3a1e',
- _fx:'snow',_bar:'#0d1522',_dot:'linear-gradient(#eef4fb 0 30%,#5b7ba6 30% 55%,#1d3a2a 55%)'}};
-/* _keys aren't colors: _fx turns on an effect skin (FX_CSS), _bar tints the
-   phone's browser bar instead of bg, _dot styles the picker swatch */
+ _fx:'snow',_bar:'#0d1522',_dot:'linear-gradient(#eef4fb 0 30%,#5b7ba6 30% 55%,#1d3a2a 55%)'},
+tokyo:{bg:'#0c1024',fg:'#edf0ff',dim:'#a4b0d2',line:'#343e64',accent:'#83e9fa',kill:'#ff9aab',killbg:'#3b1c33',barbg:'#202a4c',warn:'#ffcc87',warnbg:'#422e2b',
+ _fx:'tokyo',_label:'Tokyo Night',_dot:'linear-gradient(130deg,#111635 25%,#83e9fa 28% 37%,#222650 40% 58%,#ff8f9b 61% 72%,#111635 75%)'}};
+ /* _keys aren't colors: _fx turns on an effect skin (FX_CSS), _bar tints the
+   phone's browser bar instead of bg, _dot styles the swatch, _label names it */
 /* auto follows the OS light/dark setting */
 const LIGHT=matchMedia('(prefers-color-scheme: light)');
 function paint(t){if(t==='auto')t=LIGHT.matches?'paper':'midnight';
  const th=THEMES[t]||THEMES.midnight,h=document.documentElement,s=h.style;
- for(const[k,v]of Object.entries(th))if(k[0]!=='_')s.setProperty('--'+k,v);
- if(th._fx)h.dataset.fx=th._fx;else delete h.dataset.fx;
- const m=document.querySelector('meta[name=theme-color]');if(m)m.content=th._bar||th.bg;}
+  for(const[k,v]of Object.entries(th))if(k[0]!=='_')s.setProperty('--'+k,v);
+  if(th._fx)h.dataset.fx=th._fx;else delete h.dataset.fx;
+  const m=document.querySelector('meta[name=theme-color]');if(m)m.content=th._bar||th.bg;}
 let theme='midnight';try{theme=localStorage.getItem('pp_theme')||'midnight'}catch(e){}
 if(theme!=='auto'&&!THEMES[theme])theme='midnight';
 paint(theme);LIGHT.addEventListener('change',()=>{if(theme==='auto')paint('auto')});"""
@@ -2568,6 +2570,49 @@ html[data-fx=felt] .meter{width:4.5rem}
 html[data-fx=felt] tbody tr:not(.clr) td:first-child::before{margin-right:.25rem}
 html[data-fx=felt] .badge{margin-left:.2rem}html[data-fx=felt] .badge::after{display:none}
 html[data-fx=felt] button[data-p]{padding:.3rem .5rem}html[data-fx=felt] button[data-p]::after{font-size:.62rem}}
+
+/* Tokyo Night: keep the skyline and its effects behind opaque dashboard panels. */
+.tokyo-scene{display:none}
+html[data-fx=tokyo]{background:var(--bg)}
+html[data-fx=tokyo] body{background:transparent;isolation:isolate}
+html[data-fx=tokyo] .tokyo-scene{display:block;position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:-1;
+ background:radial-gradient(ellipse at 85% 100%,#3c2048,transparent 58%),linear-gradient(var(--bg),#1c2350)}
+.tokyo-skyline{position:absolute;left:0;bottom:0;width:100%;height:max(15rem,42vh,31vw)}
+.tokyo-drizzle{display:none;position:absolute;top:-180px;left:0;width:100%;height:calc(100% + 180px);opacity:.3}
+.tokyo-kaiju-spines{filter:drop-shadow(0 0 4px #4692a6)}
+/* The skyline crops from the left on narrow screens. Bring the kaiju into that crop, left of the tower. */
+@media (max-width:600px), (max-aspect-ratio:1/1){
+ .tokyo-kaiju-position{transform:translate(665px,18px) scale(.85)}
+}
+@media (prefers-reduced-motion:no-preference){
+ html[data-fx=tokyo] .tokyo-drizzle{display:block;animation:tokyo-rain 3s linear infinite}
+ html[data-fx=tokyo] .tokyo-kaiju{animation:tokyo-kaiju-rise 42s ease-in-out -5s infinite}
+}
+@keyframes tokyo-rain{to{transform:translateY(180px)}}
+@keyframes tokyo-kaiju-rise{
+ 0%,70%,100%{transform:translateY(56px)}
+ 21%,38%{transform:translateY(0)}
+}
+html[data-fx=tokyo] :is(#stats,#t,.card,#tpanel,#spanel,#pin-panel,#tchip,#schip){background:#131a33}
+html[data-fx=tokyo] #stats{border-top-color:var(--accent)}
+html[data-fx=tokyo] :is(#tchip,#schip):hover,html[data-fx=tokyo] #schip[aria-expanded=true]{background:var(--barbg)}
+html[data-fx=tokyo] #t{border:1px solid var(--line);border-radius:6px;border-collapse:separate;border-spacing:0}
+html[data-fx=tokyo] #t tbody tr:last-child td{border-bottom:0}
+html[data-fx=tokyo] #t tbody tr:hover{background:var(--barbg)}
+html[data-fx=tokyo] .badge{color:#ffb6df;background:#412748}
+html[data-fx=tokyo] :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+html[data-fx=tokyo] body:has(#pin){margin:0;min-height:100vh;min-height:100dvh;padding:1rem;box-sizing:border-box}
+html[data-fx=tokyo] #pin-panel{padding:1rem 1.25rem;border:1px solid var(--line);border-top-color:var(--accent);border-radius:8px;
+ box-shadow:0 8px 30px #0c1024;max-width:100%;box-sizing:border-box}
+html[data-fx=tokyo] #pin-panel h1{margin:0 0 .8rem;overflow-wrap:anywhere}
+@media (max-width:600px){
+ html[data-fx=tokyo] #t{font-size:.8rem}
+ html[data-fx=tokyo] #t th:nth-child(2){width:4rem}
+ html[data-fx=tokyo] #t th:nth-child(3){width:24%}
+ html[data-fx=tokyo] #t th:nth-child(4){width:3rem}
+ html[data-fx=tokyo] #t .badge{margin-left:.2rem;padding-inline:.25rem}
+}
+
 @keyframes felt-deal{0%{opacity:0;transform:translate(75vw,-2.5rem) rotate(28deg)}10%{opacity:1}
 50%{transform:rotate(-3deg)}62%{transform:scaleX(1)}76%,100%{transform:scaleX(0)}}
 @keyframes felt-show{0%,62%{opacity:0}100%{opacity:1}}
@@ -2635,6 +2680,70 @@ iNDpHim6cH1rbUetGfaHhURdU2crssvBzAo6AhLqvUohMs6+Di6ZqV24RfNJVMWxg57ndQhScGCSGi5v
 """
 FX_CSS = FX_CSS.replace("__PIXELFONT__", "".join(PIXEL_FONT.split()))
 
+# Shared decorative scene for the dashboard and PIN screen.
+TOKYO_SCENE = """<div class=tokyo-scene aria-hidden=true>
+<svg class=tokyo-skyline viewBox="0 0 1000 310" preserveAspectRatio="xMaxYMax slice">
+ <defs>
+  <radialGradient id="tokyo-halo"><stop stop-color="#e56e91" stop-opacity=".35"/><stop offset="1" stop-color="#e56e91" stop-opacity="0"/></radialGradient>
+  <linearGradient id="tokyo-street" x2="0" y2="1"><stop stop-color="#181731"/><stop offset="1" stop-color="#0a0e20"/></linearGradient>
+  <pattern id="tokyo-windows" width="12" height="14" patternUnits="userSpaceOnUse"><path d="M2 3h4v5H2z" fill="#8798dc" opacity=".3"/></pattern>
+ </defs>
+ <ellipse cx="843" cy="156" rx="135" ry="153" fill="url(#tokyo-halo)"/>
+ <!-- The kaiju rises behind both layers of rooftops. -->
+ <g class=tokyo-kaiju-position transform="translate(65)">
+  <g class=tokyo-kaiju>
+   <g class=tokyo-kaiju-spines stroke-linejoin="round">
+    <path d="M14 188 2 159l16 6-5-29 20 13-2-37 16 15-7-44 19 13 5-38 23 47-11 20-18 23-18 24Z"
+          fill="#213550" stroke="#527c96" stroke-width="1.5"/>
+    <path d="M2 159l8 3m3-26 10 7m8-31 9 8m0-37 11 8m13-33 12 25"
+          fill="none" stroke="#89dbea" stroke-width="1.8" stroke-linecap="round" opacity=".75"/>
+   </g>
+   <path d="M-22 221C-3 218 12 205 23 185 38 155 48 128 67 111
+            Q78 101 88 93L93 70Q96 58 108 55l14 2 13 9 13 1 7 8-8 10-23 3 4 7 19-2-7 9
+            -19 7-8 12q-1 17 14 26l16 2 10 7-5 5-11-2-8 10-12-2-10-11
+            q-1 38 20 69l-56 22-65-5Z"
+         fill="#151b32" stroke="#455871" stroke-width="1.5" stroke-linejoin="round"/>
+   <path d="M108 65q9-4 17 3m-20 41q-5 24 4 41m19 2 12 4"
+         fill="none" stroke="#334763" stroke-width="1.5" stroke-linecap="round"/>
+   <path d="m120 72 5-1-4 3Z" fill="#a5edfa"/>
+  </g>
+ </g>
+ <!-- Distant rooftops against the violet sky. -->
+ <path fill="#262952" d="M0 176H27V158H72V188H106V125H157V143H181V176H221V136H255V118H284V166H320V151H357V195H397V143H448V179H490V124H517V110H541V150H575V181H614V143H649V155H670V101H709V127H731V177H764V203H892V170H918V128H958V153H977V118H1000V275H0Z"/>
+ <path fill="url(#tokyo-windows)" d="M112 133h39v68h-39z M227 143h28v64h-28z M263 125h14v70h-14z M404 151h38v78h-38z M497 130h37v62h-37z M676 109h27v80h-27z M924 136h28v65h-28z M980 125h20v79h-20z"/>
+ <!-- Tokyo Tower: lit lattice, two observation decks, and a striped mast. -->
+ <g fill="none" stroke-linejoin="round">
+  <path d="M843 35v32m-4 14h8m-20 47h32m-42 45h52m-60 20h68m-79 21h90m-101 19h112" stroke="#ff705d" stroke-width="3"/>
+  <path d="M788 244L804 209 817 173 827 128 836 89 840 64h6l4 25 9 39 10 45 13 36 16 35" stroke="#ff8667" stroke-width="5"/>
+  <path d="M836 92l23 36-42 45 60 20-79 21 101 19M850 92l-23 36 42 45-60 20 79 21-101 19" stroke="#ed6d60" stroke-width="2"/>
+  <path d="M843 47v8m-7 36h14m-28 54h42" stroke="#ffe2bb" stroke-width="3"/>
+ </g>
+ <path d="M826 121h34l-2 8h-30zM815 164h56l-3 10h-50z" fill="#ffac7b" stroke="#ff705d" stroke-width="2"/>
+ <path d="M824 168h38" stroke="#fff1c7" stroke-width="2" stroke-dasharray="3 3"/>
+ <!-- Closer buildings, signboards, and wet pavement. -->
+ <path fill="#11152d" d="M0 216H30V189H76V175H113V198H146V230H174V205H216V219H258V181H314V199H354V215H399V184H453V202H469V219H517V178H558V162H601V186H640V229H674V205H708V180H743V201H778V228H817V218H866V234H906V196H940V178H970V190H1000V274H0Z"/>
+ <path fill="url(#tokyo-windows)" d="M37 196h32v62H37z M265 189h42v72h-42z M512 194h36v58h-36z M565 170h30v81h-30z M714 187h20v74h-20z M948 187h18v65h-18z"/>
+ <g fill="#182343" stroke-width="2">
+  <path d="M93 204h38v17H93zM405 195h16v51h-16zM751 207h25v17h-25z" stroke="#57c6e2"/>
+  <path d="M187 213h14v36h-14zM608 191h19v46h-19zM913 203h25v16h-25z" stroke="#e579bb"/>
+ </g>
+ <path d="M99 212h26m286-10v37m-217-19v22m421-44h5m-5 8h5m-5 8h5m-5 8h5m299-11h13" stroke="#e8d7ff" stroke-width="2" opacity=".8"/>
+ <!-- 東京, drawn as sign tubing so it needs no font. -->
+ <path d="M754 212h9m-8 2h7v4h-7zm0 2h7m-3.5-6v12m0-4-4.5 4m4.5-4 4.5 4
+          M765 212h8m-4-2v2m-2.5 2h5v4h-5zm2.5 4v4m-2-3-2 3m6-3 2 3"
+       fill="none" stroke="#d3f5ff" stroke-width=".8" stroke-linecap="round" stroke-linejoin="round"/>
+ <path fill="url(#tokyo-street)" d="M0 265h1000v45H0z"/>
+ <path d="M80 277h60m-44 12h88m185-16h58m-37 7h79m243 3h92m-54 11h112" stroke="#57c6e2" stroke-width="2" opacity=".24"/>
+ <path d="M182 272h40m-19 8h65m307-9h55m-25 12h56m238-8h67m-47 12h81" stroke="#e579bb" stroke-width="2" opacity=".26"/>
+</svg>
+<svg class=tokyo-drizzle>
+ <defs><pattern id="tokyo-rain-streaks" width="168" height="180" patternUnits="userSpaceOnUse">
+  <path d="M15 31l-3 13m49 56l-2 10m18-93l-3 12m65 23l-3 14m-6 86l-2 9m-95-28l-2 10" stroke="#b2c7ff" stroke-width="1" stroke-linecap="round"/>
+ </pattern></defs>
+ <rect width="100%" height="100%" fill="url(#tokyo-rain-streaks)"/>
+</svg>
+</div>"""
+
 PAGE_TMPL = """<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 __ICON__
@@ -2684,6 +2793,7 @@ border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem .3rem .4re
 #tpanel h3:first-child{margin-top:0}
 #tpanel .tg{display:grid;grid-template-columns:repeat(auto-fill,minmax(6.5rem,1fr));gap:.4rem}
 #tpanel button{border-radius:6px;min-height:2.3rem;width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#tpanel .tn{white-space:normal;text-align:left}
 #tpanel button.sel{border-color:var(--accent);color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 #spanel{margin:-.25rem 0 1.2rem;padding:.85rem;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
  #spanel[hidden],#spanel section[hidden]{display:none}
@@ -2733,6 +2843,7 @@ html:not([data-fx]) #t{font-size:.8rem}
 #t td:nth-child(3){overflow-wrap:break-word}
 #t button[data-p]{box-sizing:border-box;max-width:100%;padding-left:.4rem;padding-right:.4rem}
 }</style></head><body>
+__TOKYO_SCENE__
 <div class=ridge aria-hidden=true></div><div class=peak aria-hidden=true></div><div class=trails aria-hidden=true><i></i><i></i></div><div class=village aria-hidden=true></div><div class=lodges aria-hidden=true></div><div class=flakes aria-hidden=true><i></i><i></i><i></i></div><div class=gondola aria-hidden=true></div>
 <h1 data-host="__HOST__" data-lines="0">PinePorts — what's running on __HOST__</h1>
 <div id=controls><div id=theme><button id=tchip aria-expanded=false aria-controls=tpanel><span class=sw></span><span class=tn></span><span class=car>▼</span></button>
@@ -2827,7 +2938,7 @@ function applyTheme(t){theme=t;try{localStorage.setItem('pp_theme',t)}catch(e){}
  paint(t);
  document.querySelectorAll('#tpanel button').forEach(el=>el.classList.toggle('sel',el.dataset.t===t));
  document.querySelector('#tchip .sw').style.background=swatch(t);
- document.querySelector('#tchip .tn').textContent=t;}
+ document.querySelector('#tchip .tn').textContent=themeLabel(t);}
 function rate(b){return b>=1048576?(b/1048576).toFixed(1)+'MB/s':b>=1024?Math.round(b/1024)+'KB/s':b+'B/s'}
 function meter(pct){const cls=pct>90?'crit':pct>75?'warn':'';
  return `<span class="meter ${cls}"><i style="width:${Math.min(pct,100)}%"></i></span>`}
@@ -2944,12 +3055,13 @@ function foldable(lbl,body,key){
    grouped swatches. Tapping one applies it live and leaves the panel open
    so themes can be flipped through; the chip, a tap outside or Esc closes it.
    Themes with an _fx skin group themselves under Skins. */
+function themeLabel(t){return THEMES[t]?._label||t}
 function swatch(t){return t==='auto'?`linear-gradient(135deg,${THEMES.midnight.accent} 50%,${THEMES.paper.accent} 50%)`:THEMES[t]._dot||THEMES[t].accent}
 const GLOW=['phosphor','amber'],names=Object.keys(THEMES),tchip=document.querySelector('#tchip'),tpanel=document.querySelector('#tpanel');
 tpanel.innerHTML=[['Colors',['auto',...names.filter(t=>!GLOW.includes(t)&&!THEMES[t]._fx)]],
  ['Glow',names.filter(t=>GLOW.includes(t))],['Skins ✦',names.filter(t=>THEMES[t]._fx)]]
  .filter(([,ts])=>ts.length).map(([g,ts])=>`<h3>${g}</h3><div class=tg>`+ts.map(t=>
-  `<button data-t="${t}" title="${t==='auto'?'follows your OS light/dark setting':t}"><span class=sw style="background:${swatch(t)}"></span>${t}</button>`).join('')+'</div>').join('');
+  `<button data-t="${t}" title="${t==='auto'?'follows your OS light/dark setting':themeLabel(t)}"><span class=sw style="background:${swatch(t)}"></span><span class=tn>${themeLabel(t)}</span></button>`).join('')+'</div>').join('');
 tpanel.querySelectorAll('button').forEach(el=>el.onclick=()=>applyTheme(el.dataset.t));
  const schip=document.querySelector('#schip'),spanel=document.querySelector('#spanel'),
   startupSetting=document.querySelector('#startup-setting'),startupState=document.querySelector('#startup-state'),
@@ -3153,7 +3265,9 @@ refresh();setInterval(()=>{if(!document.hidden)refresh()},5000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
 </script></body></html>"""
 
-PAGE = PAGE_TMPL.replace("__ICON__", ICON_HEAD).replace("__HOST__", HOST).replace("__THEMES__", THEMES_JS).replace("__FX__", FX_CSS).replace("__VERSION__", VERSION)
+PAGE = (PAGE_TMPL.replace("__ICON__", ICON_HEAD).replace("__HOST__", HOST)
+        .replace("__THEMES__", THEMES_JS).replace("__FX__", FX_CSS)
+        .replace("__TOKYO_SCENE__", TOKYO_SCENE).replace("__VERSION__", VERSION))
 
 LOGIN_TMPL = """<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -3168,7 +3282,9 @@ letter-spacing:.3em;font-family:inherit}
 button{background:var(--barbg);color:var(--accent);border:1px solid var(--accent);border-radius:4px;
 padding:.5rem 1rem;cursor:pointer;font-family:inherit}
 #err{color:var(--kill);margin-top:.8rem;text-align:center}
-__FX__</style></head><body><div>
+__FX__</style></head><body>
+__TOKYO_SCENE__
+<div id=pin-panel>
 <div class=ridge aria-hidden=true></div><div class=peak aria-hidden=true></div><div class=trails aria-hidden=true><i></i><i></i></div><div class=village aria-hidden=true></div><div class=lodges aria-hidden=true></div><div class=flakes aria-hidden=true><i></i><i></i><i></i></div><div class=gondola aria-hidden=true></div>
 <h1 data-host="__HOST__" style="font-size:1.1rem;color:var(--accent)">ports — __HOST__</h1>
 <form onsubmit="return go(event)"><input id=pin type=password inputmode=numeric
@@ -3180,7 +3296,9 @@ async function go(e){e.preventDefault();
  if(r.ok){location.reload()}else{document.getElementById('err').textContent=await r.text()}}
 </script></body></html>"""
 
-LOGIN_PAGE = LOGIN_TMPL.replace("__ICON__", ICON_HEAD).replace("__HOST__", HOST).replace("__THEMES__", THEMES_JS).replace("__FX__", FX_CSS)
+LOGIN_PAGE = (LOGIN_TMPL.replace("__ICON__", ICON_HEAD).replace("__HOST__", HOST)
+              .replace("__THEMES__", THEMES_JS).replace("__FX__", FX_CSS)
+              .replace("__TOKYO_SCENE__", TOKYO_SCENE))
 
 class Handler(BaseHTTPRequestHandler):
     def _send(self, code, body, ctype="text/html; charset=utf-8"):
