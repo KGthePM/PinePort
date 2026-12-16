@@ -1,0 +1,23 @@
+{
+  "services": [
+    {"name": "pineports", "process": "pineports", "pid": "4212", "rss": 38.2, "cmd": "/usr/bin/python3 /usr/local/bin/pineports --web", "ports": [6310], "links": [6310], "kind": "user", "new": []},
+    {"name": "demo-web", "process": "gunicorn", "pid": "11807", "rss": 214.6, "cmd": "/usr/bin/python3 -m gunicorn demo.web:app", "ports": [8000], "links": [8000], "kind": "user", "new": [8000]},
+    {"name": "dev-server", "process": "node", "pid": "23418", "rss": 176.1, "cmd": "node dev-server.mjs", "ports": [5173], "links": [], "kind": "user", "new": []},
+    {"name": "game-server", "process": "gamesrv", "pid": "19044", "rss": 512.9, "cmd": "/opt/gamesrv/bin/gamesrv --port 27015", "ports": [27015], "links": [27015], "kind": "user", "new": []},
+    {"name": "postgres", "process": "postgres", "pid": "1103", "rss": 143.7, "cmd": "postgres: checkpointer", "ports": [5432], "links": [], "kind": "user", "new": []},
+    {"name": "redis", "process": "redis-server", "pid": "987", "rss": 28.4, "cmd": "/usr/bin/redis-server 127.0.0.1:6379", "ports": [6379], "links": [], "kind": "user", "new": []},
+    {"name": "code-server", "process": "code-server", "pid": "26550", "rss": 389.3, "cmd": "/usr/lib/code-server/lib/node code-server", "ports": [8080], "links": [8080], "kind": "user", "new": []},
+    {"name": "file-browser", "process": "filebrowser", "pid": "27611", "rss": 47.8, "cmd": "/usr/local/bin/filebrowser -r /srv/files", "ports": [8333], "links": [8333], "kind": "user", "new": []},
+    {"name": "cupsd", "process": "cupsd", "pid": "802", "rss": 12.1, "cmd": "/usr/sbin/cupsd -l", "ports": [631], "links": [], "kind": "user", "new": []},
+    {"name": "tailscaled", "process": "tailscaled", "pid": "745", "rss": 34.5, "cmd": "/usr/sbin/tailscaled --state=vector:///", "ports": [41641], "links": [41641], "kind": "user", "new": []}
+  ],
+  "stats": {
+    "cpu_pct": 23.5,
+    "ram_used": 9.1, "ram_total": 16.0, "ram_pct": 56.9,
+    "disk_pct": 42.0, "disk_free": 218.9,
+    "load1": 0.64, "uptime": "42d 3h 18m",
+    "net_down": 42100, "net_up": 12800, "conns": 37
+  },
+  "total": 1577.6,
+  "host": "pinebox"
+}
