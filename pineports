@@ -49,7 +49,7 @@ except ImportError:
 # Windows keeps the same filenames under %APPDATA%\pineports\; Linux keeps
 # ~/.config/ as before. One base dir, computed once.
 IS_WIN = sys.platform == "win32"
-VERSION = "0.18.2"
+VERSION = "0.18.3"
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 WINDOWS_MANAGER = os.path.join(ROOT_DIR, "windows", "pineports.ps1")
 
@@ -3516,16 +3516,17 @@ const CARD_RENDER={needle:(box,d)=>{
  if(!Array.isArray(d.providers)){box.innerHTML='<span style="color:var(--dim)">no data</span>';return}
  box.innerHTML=d.providers.filter(p=>!p.hidden).map(p=>{
   if(!p.ok)return`<div style="margin:.3rem 0"><b>${esc(p.name)}</b> <span style="color:var(--dim)">— ${esc(p.error||'unavailable')}</span></div>`;
+  const staleWarn=p.stale?` <span style="color:var(--kill)">⚠ ${esc(p.error||'stale data — refresh failed')}</span>`:'';
   if(p.tally){const t=p.tally;
    const models=(t.top_models||[]).map(m=>`<div style="padding-left:1rem;color:var(--dim)">${esc(m.model)}: ${m.tokens>999999?(m.tokens/1e6).toFixed(1)+'M':m.tokens>999?(m.tokens/1e3).toFixed(0)+'K':m.tokens} tok</div>`).join('');
    return`<div style="margin:.3rem 0"><b>${esc(p.name)}</b>`+
     `<div style="padding-left:1rem;color:var(--dim)">Today ${fmtTok(t.today)} · Week ${fmtTok(t.week)} · All ${fmtTok(t.all_time)}</div>`+models+`</div>`}
   if(p.balance){const b=p.balance;
-   return`<div style="margin:.3rem 0"><b>${esc(p.name)}</b>`+
+   return`<div style="margin:.3rem 0"><b>${esc(p.name)}</b>${staleWarn}`+
     `<div style="padding-left:1rem;color:var(--dim)">${esc(b.label||'Balance')}: `
     +`<b style="color:var(--fg)">$${Number(b.remaining||0).toFixed(2)} left`
     +(b.total!=null?` of $${Number(b.total).toFixed(2)}`:'')+`</b></div></div>`}
-  return`<div style="margin:.3rem 0"><b>${esc(p.name)}</b>${p.plan?` <span style="color:var(--dim)">(${esc(p.plan)})</span>`:''}`
+  return`<div style="margin:.3rem 0"><b>${esc(p.name)}</b>${p.plan?` <span style="color:var(--dim)">(${esc(p.plan)})</span>`:''}${staleWarn}`
    +(p.windows||[]).map(w=>{
      const now=Date.now()/1000;
      const left=w.resets_at!=null?Math.max(w.resets_at-now,0):null;
