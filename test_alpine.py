@@ -93,9 +93,10 @@ check(8, "LOGIN_PAGE carries the snow skin", t8)
 
 # 9. kill button + NEW badge get ski-village voice
 def t9():
-    m = re.search(r"html\[data-fx=snow\][^}]*button\[data-p\][^}]*::after\{[^}]*content:'([^']+)'", pp.FX_CSS)
-    assert m, "kill button not relabeled"
-    assert m.group(1) != "KILL", "kill still reads KILL"
+    assert re.search(r"alpine:\{[^}]*_killLabel:'CLOSE LIFT'", pp.THEMES_JS)
+    assert "html[data-fx=snow] button[data-p]::after{content:var(--kill-label)" in pp.FX_CSS
+    assert "setProperty('--kill-label',JSON.stringify(killLabel))" in pp.PAGE
+    assert "querySelector('#kill-label').textContent=killLabel" in pp.PAGE
     assert "html[data-fx=snow] .badge" in pp.FX_CSS, "badge not skinned"
 check(9, "kill relabeled + badge skinned", t9)
 

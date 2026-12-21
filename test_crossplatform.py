@@ -676,6 +676,50 @@ class HTTPS(unittest.TestCase):
 
 
 class DashboardPreferences(unittest.TestCase):
+    def test_button_settings_merge_by_device_and_preserve_other_preferences(self):
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(pp, "UI_PREFERENCES_FILE", os.path.join(td, "ui.json")):
+            original = {"theme": "tokyo", "service_visibility": {'["worker",[9000]]': True}}
+            pp.update_ui_preferences(original)
+            pp.update_ui_preferences({"service_buttons": {"mobile": {"height": 26}}})
+            pp.update_ui_preferences({"service_buttons": {"desktop": {"height": 18}}})
+            pp.update_ui_preferences({"service_buttons": {"mobile": {"show_kill": False}}})
+            pp.update_ui_preferences({"service_buttons": {"mobile": {"show_hide": True}}})
+            expected = {**original, "service_buttons": {
+                "mobile": {"height": 26, "show_kill": False, "show_hide": True},
+                "desktop": {"height": 18}}}
+            self.assertEqual(pp.read_ui_preferences(), expected)
+            pp.update_ui_preferences({"service_buttons": {"mobile": {"height": None}}})
+            expected["service_buttons"]["mobile"]["height"] = None
+            pp.update_ui_preferences({"theme": "paper"})
+            self.assertEqual(pp.read_ui_preferences(), {**expected, "theme": "paper"})
+
+    def test_previous_button_visibility_applies_to_both_actions(self):
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(pp, "UI_PREFERENCES_FILE", os.path.join(td, "ui.json")):
+            with open(pp.UI_PREFERENCES_FILE, "w", encoding="utf-8") as f:
+                json.dump({"theme": "paper", "service_visibility": {}, "service_buttons": {
+                    "mobile": {"height": 24, "hidden": True}, "desktop": {"hidden": False}}}, f)
+            self.assertEqual(pp.read_ui_preferences()["service_buttons"], {
+                "mobile": {"height": 24, "show_hide": False, "show_kill": False},
+                "desktop": {"show_hide": True, "show_kill": True}})
+            pp.update_ui_preferences({"service_buttons": {"mobile": {"show_hide": True}}})
+            self.assertEqual(pp.read_ui_preferences()["service_buttons"]["mobile"],
+                             {"height": 24, "show_hide": True, "show_kill": False})
+
+    def test_invalid_button_settings_do_not_overwrite_saved_settings(self):
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(pp, "UI_PREFERENCES_FILE", os.path.join(td, "ui.json")):
+            saved = pp.update_ui_preferences({"service_buttons": {"mobile": {"height": 40}}})
+            for invalid in (True, None, [], {}, {"tablet": {"hidden": True}}, {"desktop": 1},
+                            {"mobile": {}}, {"desktop": {"hidden": 1}}, {"mobile": {"width": 32}},
+                            {"desktop": {"show_hide": "no"}}, {"mobile": {"show_kill": 1}},
+                            {"mobile": {"height": 17}}, {"mobile": {"height": 41}},
+                            {"mobile": {"height": 20.5}}, {"mobile": {"height": "20px"}}):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    pp.update_ui_preferences({"service_buttons": invalid})
+            self.assertEqual(pp.read_ui_preferences(), saved)
+
     def test_first_browser_imports_and_later_browsers_share_edits(self):
         with tempfile.TemporaryDirectory() as td, \
              mock.patch.object(pp, "UI_PREFERENCES_FILE", os.path.join(td, "ui.json")), \
