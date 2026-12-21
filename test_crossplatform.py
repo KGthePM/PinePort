@@ -53,6 +53,12 @@ class MobileRefresh(unittest.TestCase):
         self.assertRegex(pp.PAGE, r"\.pull-indicator\{[^}]*color:var\(--accent\)")
         self.assertIn(".pull-track{stroke:var(--line)}", pp.PAGE)
 
+    def test_pull_moves_the_frame_with_its_contents(self):
+        # Wasteland and other skins draw their borders and backgrounds on body.
+        self.assertIn("body[data-pull]{position:relative;top:var(--pull)", pp.PAGE)
+        self.assertNotIn("[data-pull] main{transform:", pp.PAGE)
+        self.assertRegex(pp.PAGE, r"\.pull-indicator\{[^}]*position:fixed")
+
     @unittest.skipUnless(shutil.which("node"), "Gesture test requires Node.js")
     def test_pull_gesture(self):
         start = pp.PAGE.index("function enablePullToRefresh()")

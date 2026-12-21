@@ -49,7 +49,7 @@ except ImportError:
 # Windows keeps the same filenames under %APPDATA%\pineports\; Linux keeps
 # ~/.config/ as before. One base dir, computed once.
 IS_WIN = sys.platform == "win32"
-VERSION = "0.20.0"
+VERSION = "0.20.1"
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 WINDOWS_MANAGER = os.path.join(ROOT_DIR, "windows", "pineports.ps1")
 
@@ -3221,7 +3221,7 @@ html:not([data-fx]) #t{font-size:.8rem}
 #service-panel.sized-actions #t .service-actions button{padding-inline:.2rem}
 #service-panel.sized-actions #t button[data-p]::after{padding-inline:0}
 }
-/* Mobile pull-to-refresh. Move the dashboard independently of the fixed skin scenery. */
+/* Mobile pull-to-refresh. */
 @media (pointer:coarse) and (hover:none){
  html.pull-enabled{overscroll-behavior-y:none}
 }
@@ -3230,24 +3230,28 @@ html:not([data-fx]) #t{font-size:.8rem}
  overflow:hidden;pointer-events:none;z-index:12;color:var(--accent)}
 [data-pull] .pull-indicator{display:block}
 .pull-indicator svg{display:block;margin:auto;transform:translateY(calc(var(--pull)*.75 - 32px))}
+/* Keep the green strokes legible against Retro's light bezel. */
+html[data-fx=crt] .pull-indicator svg{background:var(--bg);border-radius:50%;box-shadow:0 0 0 4px var(--bg)}
 .pull-track{stroke:var(--line)}
 .pull-progress{transform-origin:center;transform:rotate(-90deg);stroke-dashoffset:var(--remaining)}
 .pull-check{opacity:0}
 [data-pull=done] .pull-indicator circle{opacity:0}
 [data-pull=done] .pull-check{opacity:1}
 @media (prefers-reduced-motion:no-preference){
- [data-pull] main{transform:translateY(var(--pull))}
+ /* Skins paint their frames on body. A relative offset moves the frame and contents
+    together while fixed descendants (the ring and scenery) stay viewport-relative. */
+ body[data-pull]{position:relative;top:var(--pull);transition:top var(--pull-motion,0s)}
+ /* Finish the CRT startup transform if a pull begins while it is still playing. */
+ html[data-fx=crt] body[data-pull]{animation-duration:0s}
  [data-pull=ready] .pull-indicator svg{scale:1.1}
- [data-pull] .pull-indicator svg{transition:scale 120ms ease-out}
+ [data-pull] .pull-indicator svg{transition:transform var(--pull-motion,0s),scale 120ms ease-out}
  /* Keep the ring full on release; only slower reads need a moving gap. */
  :is([data-pull=loading],[data-pull=done]) .pull-progress{animation:pull-spin 800ms linear 140ms infinite}
  [data-pull=done] .pull-progress,.pull-return .pull-progress{animation-play-state:paused}
  [data-pull=done] .pull-indicator circle{transition:opacity 90ms ease-out}
  [data-pull=done] .pull-check{transition:opacity 110ms ease-in}
- :is([data-pull=loading],[data-pull=done]) :is(main,.pull-indicator svg){
-  transition:transform 180ms ease-out,scale 120ms ease-out}
- .pull-return :is(main,.pull-indicator svg){
-  transition:transform 280ms cubic-bezier(.2,.7,.3,1),scale 120ms ease-out}
+ [data-pull=loading],[data-pull=done]{--pull-motion:180ms ease-out}
+ .pull-return{--pull-motion:280ms cubic-bezier(.2,.7,.3,1)}
 }
 @keyframes pull-spin{
  from{transform:rotate(-90deg);stroke-dashoffset:0}
