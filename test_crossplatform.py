@@ -8,7 +8,7 @@ test_windows.py; Linux behavior by test_easywins.py / test_addon_path.py.
 
 Run: python3 test_crossplatform.py
 """
-import hashlib, http.client, importlib.machinery, importlib.util, json, os, ssl, subprocess, sys, tempfile, threading, unittest
+import hashlib, http.client, importlib.machinery, importlib.util, json, os, shutil, ssl, subprocess, sys, tempfile, threading, unittest
 from contextlib import closing
 from io import BytesIO
 from unittest import mock
@@ -41,6 +41,75 @@ class Versioning(unittest.TestCase):
         self.assertIn('#t td:first-child{overflow-wrap:break-word;word-break:normal}',
                       pp.PAGE)
         self.assertIn('#t th:nth-child(4){width:3.75rem}', pp.PAGE)
+
+
+class MobileRefresh(unittest.TestCase):
+    def test_indicator_uses_dashboard_theme(self):
+        self.assertNotIn("pull-indicator", pp.LOGIN_PAGE)
+        indicator = pp.PAGE.split("<div class=pull-indicator", 1)[1].split("</div>", 1)[0]
+        self.assertIn('stroke="currentColor"', indicator)
+        self.assertIn('class="pull-progress"', indicator)
+        self.assertIn('class="pull-check"', indicator)
+        self.assertRegex(pp.PAGE, r"\.pull-indicator\{[^}]*color:var\(--accent\)")
+        self.assertIn(".pull-track{stroke:var(--line)}", pp.PAGE)
+
+    @unittest.skipUnless(shutil.which("node"), "Gesture test requires Node.js")
+    def test_pull_gesture(self):
+        start = pp.PAGE.index("function enablePullToRefresh()")
+        end = pp.PAGE.index("enablePullToRefresh();", start) + len("enablePullToRefresh();")
+        subprocess.run([shutil.which("node"), os.path.join(HERE, "test_pull_refresh.cjs")],
+                       input=pp.PAGE[start:end].encode(), check=True, timeout=10)
+
+
+class NeedleUsage(unittest.TestCase):
+    def test_tray_visibility_on_cached_and_live_reads(self):
+        addon = {"cmd": "needle", "cached": ["--cached"], "live": [], "timeout": (10, 120)}
+        providers = [{"id": "codex"}, {"id": "codex:work", "service": "codex"}, {"id": "zai"}]
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.dict(os.environ, {"NEEDLE_CONFIG": os.path.join(td, "config.json")}), \
+             mock.patch.object(pp, "IS_WIN", True), \
+             mock.patch.dict(pp.ADDONS, {"needle": addon}), \
+             mock.patch.object(pp, "check_auth", return_value=True), \
+             mock.patch.object(pp.subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess(
+                [], 0, stdout=json.dumps({"providers": providers}))
+            for query, hidden in [("", ["codex"]), ("?live=1", ["zai"]), ("", [])]:
+                with open(os.environ["NEEDLE_CONFIG"], "w", encoding="utf-8-sig") as f:
+                    json.dump({"windows": {"hidden_services": hidden},
+                               "zai": {"api_key": "private"}}, f)
+                handler = mock.Mock(path="/api/addon/needle" + query)
+                pp.Handler.do_GET(handler)
+                status, body, _ = handler._send.call_args.args
+                self.assertEqual(status, 200)
+                self.assertNotIn("private", body)
+                shown = [p["id"] for p in json.loads(body)["providers"] if not p.get("hidden")]
+                self.assertEqual(shown, [p["id"] for p in providers
+                                         if p.get("service", p["id"]) not in hidden])
+
+    @unittest.skipUnless(shutil.which("node"), "Card rendering test requires Node.js")
+    def test_usage_shows_only_connected_visible_accounts(self):
+        renderer = pp.PAGE[pp.PAGE.index("function fmtLeft("):pp.PAGE.index("async function loadAddon(")]
+        checks = """
+const assert = require('node:assert/strict'), esc = String, meter = () => '', box = {};
+const setup = {name:'OpenRouter', ok:false, connected:false, needs_key:true};
+const local = {name:'Local AI', ok:true, connected:false, tally:{all_time:0}};
+CARD_RENDER.needle(box, {providers:[setup, local,
+  {name:'Hidden', ok:true, connected:true, hidden:true},
+  {name:'Codex', ok:true, connected:true, stale:true, error:'offline', windows:[{used:25}]},
+  {name:'Legacy', ok:true, balance:{remaining:0, total:10}},
+  {name:'API', ok:true, balance:{remaining:null, spent:4.5}}
+]});
+assert.doesNotMatch(box.innerHTML, /OpenRouter|Local AI|Hidden/);
+assert.match(box.innerHTML, /Codex.*offline.*75% left/);
+assert.match(box.innerHTML, /Legacy.*\\$0.00 left of \\$10.00/);
+assert.ok(box.innerHTML.includes('$4.50 spent, no limit'));
+CARD_RENDER.needle(box, {providers:[setup, local]});
+assert.match(box.innerHTML, /No services visible/);
+CARD_RENDER.needle(box, {providers:[{name:'OpenRouter', ok:true, connected:true, balance:{remaining:5}}]});
+assert.match(box.innerHTML, /OpenRouter.*\\$5.00 left/);
+"""
+        subprocess.run([shutil.which("node")], input=(renderer + checks).encode(),
+                       check=True, timeout=10)
 
 
 class DashboardUpdates(unittest.TestCase):

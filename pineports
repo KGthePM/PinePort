@@ -49,7 +49,7 @@ except ImportError:
 # Windows keeps the same filenames under %APPDATA%\pineports\; Linux keeps
 # ~/.config/ as before. One base dir, computed once.
 IS_WIN = sys.platform == "win32"
-VERSION = "0.18.3"
+VERSION = "0.19.0"
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 WINDOWS_MANAGER = os.path.join(ROOT_DIR, "windows", "pineports.ps1")
 
@@ -606,6 +606,28 @@ def _find_addons():
     return a
 
 ADDONS = _find_addons()
+
+
+def _apply_needle_tray_visibility(providers):
+    """Needle's Windows tray hides whole services, including their extra accounts.
+
+    The CLI already omits disabled services, but tray visibility lives only in
+    the local settings. Keep the settings (which can contain keys) off the wire.
+    """
+    roaming = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    path = Path(os.environ.get("NEEDLE_CONFIG") or roaming / "Needle" / "config.json")
+    try:
+        config = json.loads(path.expanduser().read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return
+    windows = config.get("windows") if isinstance(config, dict) else None
+    hidden = windows.get("hidden_services") if isinstance(windows, dict) else None
+    if not isinstance(hidden, list):
+        return
+    for provider in providers:
+        if (provider.get("service") or provider.get("id")) in hidden:
+            provider["hidden"] = True
+
 
 # ---------- Windows data collection (IS_WIN) ----------
 # Listener list: PowerShell Get-NetTCPConnection -State Listen (built into
@@ -3138,9 +3160,57 @@ html:not([data-fx]) #t{font-size:.8rem}
 #t td:nth-child(2),#t td:last-child{white-space:nowrap}
 #t td:nth-child(3){overflow-wrap:break-word}
 #t button[data-p]{box-sizing:border-box;max-width:100%;padding-left:.4rem;padding-right:.4rem}
-}</style></head><body>
+}
+/* Mobile pull-to-refresh. Move the dashboard independently of the fixed skin scenery. */
+@media (pointer:coarse) and (hover:none){
+ html.pull-enabled{overscroll-behavior-y:none}
+}
+#pull-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.pull-indicator{display:none;position:fixed;inset:env(safe-area-inset-top,0px) 0 auto;height:120px;
+ overflow:hidden;pointer-events:none;z-index:12;color:var(--accent)}
+[data-pull] .pull-indicator{display:block}
+.pull-indicator svg{display:block;margin:auto;transform:translateY(calc(var(--pull)*.75 - 32px))}
+.pull-track{stroke:var(--line)}
+.pull-progress{transform-origin:center;transform:rotate(-90deg);stroke-dashoffset:var(--remaining)}
+.pull-check{opacity:0}
+[data-pull=done] .pull-indicator circle{opacity:0}
+[data-pull=done] .pull-check{opacity:1}
+@media (prefers-reduced-motion:no-preference){
+ [data-pull] main{transform:translateY(var(--pull))}
+ [data-pull=ready] .pull-indicator svg{scale:1.1}
+ [data-pull] .pull-indicator svg{transition:scale 120ms ease-out}
+ /* Keep the ring full on release; only slower reads need a moving gap. */
+ :is([data-pull=loading],[data-pull=done]) .pull-progress{animation:pull-spin 800ms linear 140ms infinite}
+ [data-pull=done] .pull-progress,.pull-return .pull-progress{animation-play-state:paused}
+ [data-pull=done] .pull-indicator circle{transition:opacity 90ms ease-out}
+ [data-pull=done] .pull-check{transition:opacity 110ms ease-in}
+ :is([data-pull=loading],[data-pull=done]) :is(main,.pull-indicator svg){
+  transition:transform 180ms ease-out,scale 120ms ease-out}
+ .pull-return :is(main,.pull-indicator svg){
+  transition:transform 280ms cubic-bezier(.2,.7,.3,1),scale 120ms ease-out}
+}
+@keyframes pull-spin{
+ from{transform:rotate(-90deg);stroke-dashoffset:0}
+ 50%{stroke-dashoffset:24}
+ to{transform:rotate(270deg);stroke-dashoffset:0}
+}
+@media (prefers-reduced-motion:reduce){
+ .pull-indicator svg{transform:translateY(16px);background:var(--bg);border-radius:50%;box-shadow:0 0 0 5px var(--bg)}
+ .pull-return .pull-indicator{display:none}
+}
+</style></head><body>
 __TOKYO_SCENE__
 <div class=ridge aria-hidden=true></div><div class=peak aria-hidden=true></div><div class=trails aria-hidden=true><i></i><i></i></div><div class=village aria-hidden=true></div><div class=lodges aria-hidden=true></div><div class=flakes aria-hidden=true><i></i><i></i><i></i></div><div class=gondola aria-hidden=true></div>
+<div class=pull-indicator aria-hidden=true>
+ <svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor"
+  stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+  <circle class="pull-track" cx="16" cy="16" r="14"/>
+  <circle class="pull-progress" cx="16" cy="16" r="14" pathLength="100" stroke-dasharray="100"/>
+  <path class="pull-check" d="M5 16l7 7 15-15"/>
+ </svg>
+</div>
+<span id=pull-status role=status></span>
+<main>
 <h1 data-host="__HOST__" data-lines="0">PinePorts — what's running on __HOST__</h1>
 <div id=controls><div id=theme><button id=tchip aria-expanded=false aria-controls=tpanel><span class=sw></span><span class=tn></span><span class=car>▼</span></button>
 <div id=tpanel hidden></div></div><button id=schip aria-expanded=false aria-controls=spanel>⚙ settings</button></div>
@@ -3170,6 +3240,7 @@ __TOKYO_SCENE__
 </div><div id=msg></div>
 <div id=addons></div>
 <footer id=version>Version: __VERSION__</footer>
+</main>
 <script>
 const ADDONS=__ADDONS__;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
@@ -3265,10 +3336,25 @@ function meter(pct){const cls=pct>90?'crit':pct>75?'warn':'';
  return `<span class="meter ${cls}"><i style="width:${Math.min(pct,100)}%"></i></span>`}
  let cells={};  /* last {text, html} per pid+column, so the flap skin flips only what changed */
 let lines=0;   /* rows the tetromino skin has cleared / the saucer has abducted / molten has melted / felt has folded this visit */
-async function refresh(){
+const mobile=matchMedia('(pointer: coarse) and (hover: none)');
+let pendingRefresh;
+function refresh(){
+ if(!mobile.matches)return readServices();
+ // A pull and a scheduled poll can share a read. Bound the wait if the phone loses its connection.
+ if(pendingRefresh)return pendingRefresh;
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);
+ pendingRefresh=readServices(controller.signal).catch(()=>false).finally(()=>{
+  clearTimeout(timer);
+  pendingRefresh=null;
+ });
+ return pendingRefresh;
+}
+async function readServices(signal){
  const h=document.documentElement;h.classList.add('io');setTimeout(()=>h.classList.remove('io'),200);
  const preferenceRead=pendingPreferenceWrites?null:++preferenceReadId;
- const r=await fetch('/api/services',{cache:'no-store'});const d=await r.json();
+ const r=await fetch('/api/services',{cache:'no-store',signal});
+ if(!r.ok)return false;
+ const d=await r.json();
  if(preferenceRead===preferenceReadId)syncPreferences(d);
  const st=d.stats,sb=document.querySelector('#stats');
  const gpuEls=[...sb.querySelectorAll('.gpu-chip')],
@@ -3298,6 +3384,7 @@ async function refresh(){
   document.querySelector('#msg').textContent=d.services.length+' services, '
    +(d.total/1024).toFixed(1)+' GB RAM — updated '+new Date().toLocaleTimeString();
   loadGpu();
+  return true;
  }
  function servicePorts(s){
   return s.ports.map(p=>{
@@ -3511,21 +3598,31 @@ function fmtLeft(s){if(s==null)return'';const h=Math.floor(s/3600),m=Math.floor(
  if(s>=86400)return Math.floor(s/86400)+'d '+h%24+'h';
  return h?h+'h '+m+'m':m+'m'}
 function fmtTok(n){n=n||0;return n>999999?(n/1e6).toFixed(1)+'M':n>999?(n/1e3).toFixed(0)+'K':''+n}
+function needleVisible(p){
+ if(p.hidden)return false;
+ // Needle keeps setup failures in the snapshot but only shows connected accounts in Usage.
+ if(p.connected!=null)return p.connected===true;
+ // Older versions omit connected. Cached readings still count during a failed refresh.
+ return !!(p.windows?.length||p.balance||p.tally?.all_time);
+}
 const CARD_RENDER={needle:(box,d)=>{
  if(d.error){box.innerHTML=`<span style="color:var(--kill)">${esc(d.error)}</span>`;return}
  if(!Array.isArray(d.providers)){box.innerHTML='<span style="color:var(--dim)">no data</span>';return}
- box.innerHTML=d.providers.filter(p=>!p.hidden).map(p=>{
+ const visible=d.providers.filter(needleVisible);
+ if(!visible.length){box.innerHTML='<span style="color:var(--dim)">No services visible in Needle.</span>';return}
+ box.innerHTML=visible.map(p=>{
   if(!p.ok)return`<div style="margin:.3rem 0"><b>${esc(p.name)}</b> <span style="color:var(--dim)">— ${esc(p.error||'unavailable')}</span></div>`;
   const staleWarn=p.stale?` <span style="color:var(--kill)">⚠ ${esc(p.error||'stale data — refresh failed')}</span>`:'';
   if(p.tally){const t=p.tally;
    const models=(t.top_models||[]).map(m=>`<div style="padding-left:1rem;color:var(--dim)">${esc(m.model)}: ${m.tokens>999999?(m.tokens/1e6).toFixed(1)+'M':m.tokens>999?(m.tokens/1e3).toFixed(0)+'K':m.tokens} tok</div>`).join('');
-   return`<div style="margin:.3rem 0"><b>${esc(p.name)}</b>`+
-    `<div style="padding-left:1rem;color:var(--dim)">Today ${fmtTok(t.today)} · Week ${fmtTok(t.week)} · All ${fmtTok(t.all_time)}</div>`+models+`</div>`}
-  if(p.balance){const b=p.balance;
    return`<div style="margin:.3rem 0"><b>${esc(p.name)}</b>${staleWarn}`+
-    `<div style="padding-left:1rem;color:var(--dim)">${esc(b.label||'Balance')}: `
-    +`<b style="color:var(--fg)">$${Number(b.remaining||0).toFixed(2)} left`
-    +(b.total!=null?` of $${Number(b.total).toFixed(2)}`:'')+`</b></div></div>`}
+    `<div style="padding-left:1rem;color:var(--dim)">Today ${fmtTok(t.today)} · Week ${fmtTok(t.week)} · All ${fmtTok(t.all_time)}</div>`+models+`</div>`}
+  if(p.balance){const b=p.balance,label=esc(b.label||'Balance');
+   const amount=b.remaining==null?`$${Number(b.spent||0).toFixed(2)} spent, no limit`
+    :`$${Number(b.remaining).toFixed(2)} left`+(b.total!=null?` of $${Number(b.total).toFixed(2)}`:'');
+   return`<div style="margin:.3rem 0"><b>${esc(p.name)}</b>${staleWarn}`+
+    `<div style="padding-left:1rem;color:var(--dim)">${label}: `
+    +`<b style="color:var(--fg)">${amount}</b></div></div>`}
   return`<div style="margin:.3rem 0"><b>${esc(p.name)}</b>${p.plan?` <span style="color:var(--dim)">(${esc(p.plan)})</span>`:''}${staleWarn}`
    +(p.windows||[]).map(w=>{
      const now=Date.now()/1000;
@@ -3597,6 +3694,99 @@ document.addEventListener('click',async e=>{
   const r=await fetch('/api/kill',{method:'POST',body:JSON.stringify({port:b.dataset.p,pid:b.dataset.pid})});
  document.querySelector('#msg').textContent=await r.text();
  setTimeout(refresh,1500);});
+function enablePullToRefresh(){
+ if(!mobile.matches)return;
+ const threshold=120,body=document.body,status=document.querySelector('#pull-status');
+ document.documentElement.classList.add('pull-enabled');
+ let start=null,dragging=false,refreshing=false,returnTimer;
+
+ function show(state,offset,label){
+  body.style.setProperty('--pull',offset+'px');
+  if(body.dataset.pull===state)return;
+  body.dataset.pull=state;
+  status.textContent=label;
+ }
+ function reset(){
+  clearTimeout(returnTimer);
+  delete body.dataset.pull;
+  body.classList.remove('pull-return');
+  body.style.removeProperty('--pull');
+  body.style.removeProperty('--remaining');
+ }
+ function settle(){
+  body.classList.add('pull-return');
+  body.style.setProperty('--pull','0px');
+  returnTimer=setTimeout(reset,300);
+ }
+ function cancel(){
+  start=null;
+  if(dragging){
+   dragging=false;
+   status.textContent='';
+   settle();
+  }
+ }
+ function atTop(){
+  return mobile.matches&&!document.hidden&&window.scrollY<=0&&!(window.visualViewport?.scale>1);
+ }
+ document.addEventListener('touchstart',event=>{
+  cancel();
+  if(refreshing||!atTop()||event.touches.length!==1||event.target.closest('a,button,form,summary,.fold'))return;
+  const {clientX,clientY}=event.touches[0];
+  start={x:clientX,y:clientY};
+ },{passive:true});
+ document.addEventListener('touchmove',event=>{
+  if(!start)return;
+  if(event.touches.length!==1||!atTop()||!event.cancelable)return cancel();
+  const {clientX,clientY}=event.touches[0];
+  if(!dragging){
+   const dy=clientY-start.y,dx=Math.abs(clientX-start.x);
+   if(Math.max(Math.abs(dy),dx)<8)return;
+   if(dy<=dx)return cancel();
+   reset();
+   dragging=true;
+  }
+  event.preventDefault();
+  // Reversing past the starting point sets a new origin for the same finger.
+  start.y=Math.min(start.y,clientY);
+  const progress=(clientY-start.y)/threshold;
+  if(!progress){
+   reset();
+   status.textContent='';
+   return;
+  }
+  // Travel 80px at the threshold, approaching 120px with increasing resistance.
+  const offset=120*(1-3**-progress);
+  body.style.setProperty('--remaining',String(100*(1-Math.min(1,progress))));
+  if(progress>=1)show('ready',offset,'Release to refresh');
+  else show('pulling',offset,'Pull to refresh');
+ },{passive:false});
+ document.addEventListener('touchcancel',cancel);
+ document.addEventListener('visibilitychange',cancel);
+ document.addEventListener('touchend',async event=>{
+  if(!dragging||body.dataset.pull!=='ready'||event.touches.length||!atTop())return cancel();
+  // A final retreat can arrive without a matching touchmove.
+  if(event.changedTouches[0].clientY-start.y<threshold)return cancel();
+  start=null;
+  dragging=false;
+  refreshing=true;
+  show('loading',72,'Refreshing…');
+  try{
+   // Use the same card reads as page load. Leave any live refresh in progress alone.
+   for(const name of ADDONS){
+    if(name!=='gpu'&&!document.querySelector('#addon-'+name+' button').disabled)loadAddon(name,false);
+   }
+   if(await refresh()&&!document.hidden){
+    show('done',72,'Refresh complete');
+    await new Promise(resolve=>setTimeout(resolve,250));
+   }else status.textContent='Refresh unavailable';
+  }finally{
+   refreshing=false;
+   settle();
+  }
+ });
+}
+enablePullToRefresh();
 /* poll only while visible: a background tab would otherwise run sudo ss
    every 5s; catch up immediately when the tab comes back */
 refresh();setInterval(()=>{if(!document.hidden)refresh()},5000);
@@ -3751,6 +3941,8 @@ class Handler(BaseHTTPRequestHandler):
                         "application/json")
                     return
                 data = json.loads(r.stdout)
+                if IS_WIN and name == "needle" and isinstance(data.get("providers"), list):
+                    _apply_needle_tray_visibility(data["providers"])
                 data["_live"] = live
                 self._send(200, json.dumps(data), "application/json")
             except subprocess.TimeoutExpired:

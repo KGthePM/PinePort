@@ -58,6 +58,7 @@ Listener overview for the box it runs on — what's running, on which ports, how
   - Common background listeners are grouped under **System services**. Use **Hide** to move a row to **Hidden by you**, or **Unhide** in either section to return it to the main list. Choices are shared across browsers and devices connected to the same PinePort host, including for services that are currently stopped.
   - Kill buttons hidden for system services (cupsd, avahi, tailscaled, AdGuardHome, systemd)
   - Stats bar: CPU/RAM/disk % with meters, load, uptime — read from `/proc` per poll, no daemons
+  - **Mobile pull-to-refresh:** At the top of the dashboard, pull down until the ring fills and release. The ring and checkmark follow your theme. The checkmark confirms the services and stats have updated. Add-on cards reload separately, using the same data sources as when you open the dashboard.
   - Theme picker: midnight/forest/paper/plum/nord/gruvbox/dracula/solarized/phosphor/amber/contrast, plus animated skins such as Retro (CRT monitor), Departures (split-flap airport board; changed values flip, new ports show BOARDING), Wasteland (rusted riveted plate with falling ash and a flickering generator; new ports glow as SIGNAL), and Tetromino (8-bit Tetris well with a pixel font; each row gets a piece, new services drop in, a stopped one flashes and clears like a line, kill reads DROP, new ports NEXT). **Tokyo Night** brings an illuminated Tokyo Tower, neon signs, gentle drizzle, and occasional kaiju sightings to the dashboard and PIN screen. With reduced motion, the kaiju stands still behind the skyline. The theme is shared across devices; **Auto** still follows each device’s light/dark setting.
   - Authenticated settings panel: change the dashboard PIN; on Windows, enable or disable hidden launch at sign-in using the same managed shortcut as the desktop settings launcher
   - Add-on system: `_find_addons()` probes PATH at startup (`shutil.which`); found tool → card + `/api/addon/<name>` route, absent → quietly skipped. Contract: CLI prints JSON, supports `--cached` (fast, no network) and bare invocation (live, own cooldowns). Registry in `ADDONS` dict; renderers in `CARD_RENDER` (generic JSON dump fallback). First add-on: [Needle](https://github.com/KGthePM/Needle) (AI usage gauge). Second: `pineports-docker` (real container CPU/RAM via `docker stats --no-stream`). Third: `pineports-gpu` (GPU util %, VRAM used/total, temp, power, fan via `nvidia-smi`; NVIDIA driver required — absent → card skipped).
@@ -218,7 +219,10 @@ python -m pip install --upgrade -r requirements.txt
 - **AI usage:** install [Needle](https://github.com/KGthePM/Needle). PinePort
   discovers `needle` on PATH and the standard
   `%LOCALAPPDATA%\Needle\bin\needle.py` installation. Restart PinePort after
-  installing Needle so the AI usage card is registered.
+  installing Needle so the AI usage card is registered. The card follows
+  Needle’s **Usage** view: it shows connected accounts, keeps stale readings
+  marked, and respects **Hide** for every account of a service. Refresh the
+  card to pick up visibility changes.
 - **GPU readings:** `pineports-gpu` is installed automatically and shows a
   card when an NVIDIA driver is present (`nvidia-smi` on PATH or in
   System32/NVSMI). GPU util %, VRAM used/total, temp, power, fan. No NVIDIA
