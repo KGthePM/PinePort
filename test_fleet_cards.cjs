@@ -37,6 +37,9 @@ for (const [status, words] of [['key_refused', /Key refused/], ['cert_changed', 
   assert.match(html, words);
   assert.doesNotMatch(html, /meter/);
 }
+// Only another PC can be removed from the strip.
+assert.match(pcCard(online, now), /class=pc-x/);
+assert.doesNotMatch(pcCard({...online, local: true}, now), /class=pc-x/);
 assert.equal(ago('2026-12-29T15:10:00Z', now), '2 d ago');
 assert.equal(ago(evil, now), '');
 

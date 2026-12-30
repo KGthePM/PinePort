@@ -126,9 +126,10 @@ LAN or a VPN such as Tailscale.
 
 1. On the PC you want to see, open **Settings → Connect PCs** and tap **Let
    another PC see this one**. It shows a code and this PC's address. The code
-   works once, for 10 minutes. **Copy address and code** copies both.
+   works once, for 10 minutes. Copy the code and the address one at a time, or tap
+   **Copy both**.
 2. On the hub, open **Settings → Connect PCs** and tap **See my other PCs from
-   here**. Paste to fill in both boxes, or type them, then tap **Connect**. If the
+   here**. Tap **Paste** to fill in the boxes, or type them, then tap **Connect**. If the
    PC can't be reached and it showed a second address, try that one.
 3. The first PC then asks whether the hub can also stop services there. **No, just
    look** is the safe answer.
@@ -144,7 +145,8 @@ kill** under **Settings → Connected PCs** on the other PC. The hub can then st
 anything PinePort can stop there, including system services and PinePort itself.
 The last 200 remote kills are kept in `pineports-hub-log.json` on that PC.
 
-To unpair, tap **remove** on either PC. Changing a PIN does not unpair anything.
+To remove a PC, hold its card in **My PCs** (or right-click it) and tap the ✕. You
+can also tap **remove** under **Settings → Connected PCs** on either PC. Changing a PIN does not unpair anything.
 Pairings are stored next to the PIN file. `pineports-fleet.json` on the hub holds
 the keys to your other PCs, so keep it private.
 

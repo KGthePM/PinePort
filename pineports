@@ -51,7 +51,7 @@ except ImportError:
 # Windows keeps the same filenames under %APPDATA%\pineports\; Linux keeps
 # ~/.config/ as before. One base dir, computed once.
 IS_WIN = sys.platform == "win32"
-VERSION = "0.23.0"
+VERSION = "0.24.0"
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 WINDOWS_MANAGER = os.path.join(ROOT_DIR, "windows", "pineports.ps1")
 
@@ -4018,11 +4018,17 @@ border-radius:4px;padding:.45rem .55rem;font:inherit;letter-spacing:.18em}
 #fleet h2{font-size:.95rem;color:var(--accent);margin:0 0 .4rem}
 #pcs{display:flex;gap:.5rem;overflow-x:auto;overscroll-behavior-x:contain;padding-bottom:.3rem}
 html body #pcs .pc{flex:0 0 150px;box-sizing:border-box;display:flex;flex-direction:column;gap:.3rem;min-width:0;
+position:relative;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;
 padding:.55rem .6rem;text-align:left;font-size:.75rem;line-height:1.35;font-weight:normal;letter-spacing:normal;text-transform:none;
 background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;clip-path:none}
 #pcs .pc:hover{background:var(--barbg);color:var(--fg)}
 #pcs .pc[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
 #pcs .pc:focus-visible{outline:2px solid var(--accent);outline-offset:-4px}
+/* hold a card: the other PCs get an x. Its tap area is bigger than the circle */
+.pc-x{display:none;position:absolute;top:0;right:0;width:2.75rem;height:2.75rem;font:700 .8rem/1 system-ui;place-items:start end}
+.pc-x::before{content:'\\2715';display:grid;place-items:center;width:1.35rem;height:1.35rem;margin:.3rem .3rem 0 0;border-radius:50%;background:var(--kill);color:var(--bg)}
+.editing .pc-x{display:grid}.editing .pc:has(.pc-x) .pc-name{padding-right:1.7rem}
+#fleet h2 small{font-size:.72rem;font-weight:normal;letter-spacing:normal;text-transform:none;color:var(--dim)}
 html[data-fx=tet] #pcs .pc{font-size:.5rem}html[data-fx=tet] .pc-name{font-size:1em}   /* its pixel font is twice as wide */
 #pcs .off{color:var(--dim)}
 html body #pcs #pc-add{flex-basis:92px;align-items:center;justify-content:center;border-style:dashed;color:var(--dim)}#pc-add span{font-size:1.6em;line-height:1}
@@ -4045,9 +4051,9 @@ html body .pc-stat .meter{width:auto;margin:0}.pc-stat>:last-child{text-align:ri
 #connect form{margin-top:.8rem}#spanel #pc-form .big{margin:0;justify-self:stretch}#connect-back{margin-top:.7rem}
 #spanel #pc-form{grid-template-columns:repeat(2,minmax(0,1fr))}
 #spanel #pc-form input{letter-spacing:normal}#pc-code:not(:placeholder-shown){text-transform:uppercase}
-#pair-code{display:block;margin:.6rem 0 .2rem;font:700 1.5rem/1.3 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.05em;color:var(--fg);white-space:nowrap}
-#pair-address{margin:.2rem 0 .5rem;font-size:.8rem;color:var(--dim);overflow-wrap:break-word}
-#pair-address b{color:var(--fg);user-select:all;-webkit-user-select:all}#pair-left{white-space:nowrap}
+#pair-box .srow{flex-wrap:wrap;align-items:center;gap:.3rem .75rem;margin:.3rem 0}
+#pair-code{display:block;font:700 1.5rem/1.3 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.05em;color:var(--fg);white-space:nowrap}
+#pair-address b{flex:1;min-width:min-content;font-size:.85rem;color:var(--fg);user-select:all;-webkit-user-select:all}#pair-left{white-space:nowrap}
 #pair-open .srow{font-size:.8rem}
 .peers{list-style:none;margin:0;padding:0;font-size:.8rem}
 .peers li{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;padding:.35rem 0}
@@ -4162,9 +4168,10 @@ __TOKYO_SCENE__
 <button type=button class=big id=choose-share>Let another PC see this one<small>This PC shows up on that PC’s page.</small></button></div>
 <div data-step=share hidden>
 <p class=hint>On the other PC, open PinePort, then Settings → Connect PCs → <b>See my other PCs from here</b>. Enter this there:</p>
-<div id=pair-box hidden><output id=pair-code></output>
-<p id=pair-address hidden></p>
-<button type=button class="big go" id=pair-copy>Copy address and code</button>
+<div id=pair-box hidden>
+<p class=hint>Code</p><div class=srow><output id=pair-code></output><button type=button id=code-copy aria-label="Copy code">copy</button></div>
+<div id=pair-where><p class=hint>Address</p><div id=pair-address></div></div>
+<button type=button class="big go" id=pair-copy>Copy both</button>
 <p class=hint>Waiting for the other PC… <span id=pair-left></span></p></div>
 <button type=button class="big go" id=pair-new hidden>Show a new code</button></div>
 <div data-step=shared hidden>
@@ -4174,13 +4181,14 @@ __TOKYO_SCENE__
 <button type=button class=big id=kill-yes>Yes, it can stop services<small>That includes system services and PinePort itself.</small></button></div>
 <div data-step=add hidden>
 <p class=hint>On the other PC, open PinePort, then Settings → Connect PCs → <b>Let another PC see this one</b>. Copy what it shows and paste it here, or type it in.</p>
-<button type=button class="big go" id=pc-paste>Paste address and code</button>
+<button type=button class="big go" id=pc-paste>Paste</button>
 <form id=pc-form>
 <label>Address<input id=pc-address required maxlength=259 placeholder="office-pc:6310" autocomplete=off autocapitalize=off autocorrect=off spellcheck=false></label>
 <label>Code<input id=pc-code required maxlength=20 placeholder="ABCD-EFGH-JKLM" autocomplete=off autocapitalize=characters autocorrect=off spellcheck=false></label>
 <button type=submit class=big>Connect</button></form></div>
 <div data-step=added hidden>
 <p><b id=added-name></b> is connected.</p>
+<p class=hint>To remove it later, hold its card in My PCs.</p>
 <button type=button class="big go" id=added-see>See it now</button>
 <button type=button class=big id=added-more>Add another</button></div>
 <p class=hint id=connect-msg role=status></p>
@@ -4210,7 +4218,7 @@ __TOKYO_SCENE__
 <p>Saved separately for mobile and desktop.</p>
 </section><div id=smsg role=status aria-live=polite></div>
 </div>
-<section id=fleet hidden><h2>My PCs</h2><div id=pcs><button type=button class=pc id=pc-add aria-label="Connect another PC"><span aria-hidden=true>+</span>Add a PC</button></div></section>
+<section id=fleet hidden><h2>My PCs <small id=pcs-hint role=status></small></h2><div id=pcs><button type=button class=pc id=pc-add aria-label="Connect another PC"><span aria-hidden=true>+</span>Add a PC</button></div></section>
 <div id=stats></div>
 <div id=update hidden><button id=update-button type=button hidden></button><span id=update-status role=status></span></div>
 <div id=addons-top></div>
@@ -4399,7 +4407,8 @@ function pcCard(pc,now){
     const pct=Number.isFinite(st[key])?Math.max(0,Math.min(100,st[key])):null;
     return `<span class=pc-stat><span>${name}</span>${meter(pct)}<span>${pct==null?'–':Math.round(pct)+'%'}</span></span>`}).join('')
    :`<span class=off>${esc(label)}</span>${seen?`<span class=off>last seen ${seen}</span>`:''}`)
-  +(online&&Number.isInteger(pc.new_ports)&&pc.new_ports>0?`<span class=pc-new>${pc.new_ports} new</span>`:'');
+  +(online&&Number.isInteger(pc.new_ports)&&pc.new_ports>0?`<span class=pc-new>${pc.new_ports} new</span>`:'')
+  +(pc.local?'':`<span class=pc-x title="Remove"></span>`);
 }
 /* Keep only well-formed fields of another PC's reply, so the table code can
    treat its rows like this PC's own. */
@@ -4490,6 +4499,45 @@ function selectPc(id){
  if(id==='local')showAddons(ADDONS);
  refresh();
 }
+/* Hold a card (or right-click it) to get an x on every other PC. The keyboard and
+   screen reader way to remove one is the list in Settings. */
+let holdTimer,holdAt,held=false;
+function editPcs(on){
+ if(on&&!fleet.some(pc=>!pc.local))return;
+ pcsBox.classList.toggle('editing',on);
+ document.querySelector('#pcs-hint').textContent=on?'· tap ✕ to remove one':'';
+}
+async function removePc(id){
+ const name=pcById(id)?.name;
+ if(!name||!confirm('Remove '+name+' from this page?'))return '';
+ const done=await postJson('/api/fleet/remove',{id});
+ loadFleet(true);
+ return done.member_told?name+' removed.':name+' removed here, but it couldn’t be told. Remove this PC in its Settings too.';
+}
+pcsBox.addEventListener('pointerdown',e=>{
+ held=false;clearTimeout(holdTimer);
+ if(e.button||!e.target.closest('[data-pc]'))return;
+ holdAt=[e.clientX,e.clientY];
+ holdTimer=setTimeout(()=>{held=true;editPcs(true)},500);
+});
+pcsBox.addEventListener('pointermove',e=>{if(holdAt&&Math.hypot(e.clientX-holdAt[0],e.clientY-holdAt[1])>10)clearTimeout(holdTimer)});
+for(const type of ['pointerup','pointercancel','pointerleave'])pcsBox.addEventListener(type,()=>clearTimeout(holdTimer));
+pcsBox.addEventListener('contextmenu',e=>{
+ if(!e.target.closest('[data-pc]'))return;
+ e.preventDefault();clearTimeout(holdTimer);held=true;editPcs(true);
+});
+/* capture: letting go after a hold also clicks, and that must not open or close anything */
+document.addEventListener('click',async e=>{
+ const editing=pcsBox.classList.contains('editing'),el=e.target.closest('#pcs [data-pc]');
+ if(held&&e.detail&&el){held=false;e.stopPropagation();return}
+ if(!editing)return;
+ editPcs(false);
+ if(!el)return;
+ e.stopPropagation();
+ if(!e.target.closest('.pc-x'))return;
+ try{const said=await removePc(el.dataset.pc);if(said.includes('couldn’t'))alert(said)}
+ catch(e){alert(e.message)}
+},true);
 pcsBox.addEventListener('click',e=>{const el=e.target.closest('[data-pc]');if(el)selectPc(el.dataset.pc)});
 let pendingRefresh,refreshAbort;
 function refresh(){
@@ -4761,7 +4809,8 @@ const connectBox=document.querySelector('#connect'),connectTitle=document.queryS
  pcAddress=document.querySelector('#pc-address'),pcCode=document.querySelector('#pc-code'),pcPaste=document.querySelector('#pc-paste'),
  pairOpen=document.querySelector('#pair-open'),pairBox=document.querySelector('#pair-box'),pairNew=document.querySelector('#pair-new'),
  pairCode=document.querySelector('#pair-code'),pairLeft=document.querySelector('#pair-left'),
- pairAddress=document.querySelector('#pair-address'),pairCopy=document.querySelector('#pair-copy');
+ pairAddress=document.querySelector('#pair-address'),pairCopy=document.querySelector('#pair-copy'),
+ codeCopy=document.querySelector('#code-copy');
 const STEP_TITLES={home:'Connected PCs',choose:'Connect PCs',share:'Let another PC see this one',shared:'Connected',
  add:'See my other PCs from here',added:'Connected'};
 let connectStep='home',addedPc,sharedHub,hubs=[],pairTimer,pairEnds=0,pairTurn=0;
@@ -4788,11 +4837,19 @@ function pairingError(message,address){
   'already added':'That PC is already connected.',
   'invalid address':'That isn’t an address. Use a name or IP, like office-pc or 192.168.1.20:6310.'}[message]||message;
 }
-/* "Copy" on the other PC gives its address and code together: one paste fills both boxes */
+/* "Copy both" on the other PC gives its address and code together; each can also come alone */
+const PAIR_CODE='[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}';
 function fillBoth(text){
- const both=/^\\s*(\\S+)\\s+([A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4})\\s*$/i.exec(text);
+ const both=new RegExp('^\\\\s*(\\\\S+)\\\\s+('+PAIR_CODE+')\\\\s*$','i').exec(text);
  if(both){pcAddress.value=both[1];pcCode.value=both[2]}
  return !!both;
+}
+function fillOne(text){
+ text=text.trim();
+ if(new RegExp('^'+PAIR_CODE+'$','i').test(text))pcCode.value=text;
+ else if(/^[\\w.:[\\]-]+:\\d{1,5}$/.test(text))pcAddress.value=text;
+ else return false;
+ return true;
 }
 document.querySelector('#connect-start').onclick=()=>showStep('choose');
 document.querySelector('#choose-add').onclick=document.querySelector('#added-more').onclick=()=>showStep('add');
@@ -4813,8 +4870,9 @@ pcPaste.onclick=async()=>{
  let text;
  try{text=await navigator.clipboard.readText()}
  catch(e){connectNote('Your browser didn’t allow pasting here. Paste into the Address box, or type it in.',true);return}
- if(fillBoth(text))connectNote('Looks good. Now tap Connect.');
- else connectNote('That isn’t an address and code. Tap “Copy address and code” on the other PC first.',true);
+ if(!fillBoth(text)&&!fillOne(text))connectNote('That isn’t an address or a code. Copy them on the other PC first.',true);
+ else connectNote(!pcCode.value?'Got the address. Now copy the code and paste again.':
+  !pcAddress.value?'Got the code. Now copy the address and paste again.':'Looks good. Now tap Connect.');
 };
 pcForm.onsubmit=async e=>{e.preventDefault();
  const address=pcAddress.value.trim(),submit=pcForm.querySelector('button');
@@ -4843,9 +4901,7 @@ pcList.onclick=async e=>{
    const next=prompt('New name for '+name,name);if(next==null||next.trim()===name)return;
    button.disabled=true;await postJson('/api/fleet/rename',{id,name:next});connectNote('Renamed.');
   }else{
-   if(!confirm('Stop seeing '+name+' from here?'))return;
-   button.disabled=true;const done=await postJson('/api/fleet/remove',{id});
-   connectNote(done.member_told?name+' removed.':name+' removed here, but it couldn’t be told. Remove this PC in its Settings too.');
+   button.disabled=true;connectNote(await removePc(id));button.disabled=false;return;
   }
   loadFleet(true);
  }catch(e){button.disabled=false;connectNote(e.message,true)}};
@@ -4876,7 +4932,7 @@ hubList.onclick=async e=>{
  }catch(e){button.disabled=false;connectNote(e.message,true)}};
 /* The code is gone (used, expired, refused or cancelled): stop counting and take it off the page. */
 function endPairing(){
- clearTimeout(pairTimer);pairEnds=0;pairBox.hidden=true;pairCode.textContent='';pairCopy.dataset.text=''}
+ clearTimeout(pairTimer);pairEnds=0;pairBox.hidden=true;pairCode.textContent=''}
 async function closePairing(){
  pairTurn++;   // a code still on its way is cancelled when it arrives
  try{await postJson('/api/pair/cancel');endPairing();pairOpen.hidden=true;return true}
@@ -4914,18 +4970,23 @@ async function startPairing(){
    return;
   }
   pairEnds=Date.now()+d.expires_in*1000;
-  const [first,...others]=d.addresses;
-  pairAddress.innerHTML=first?`Address: <b>${esc(first)}</b>${others.map(a=>` or <b>${esc(a)}</b>`).join('')}`:'';
-  pairAddress.hidden=!first;
-  pairCopy.dataset.text=[first,d.code].filter(Boolean).join(' ');pairCopy.textContent=first?'Copy address and code':'Copy code';
+  const first=d.addresses[0];
+  document.querySelector('#pair-where').hidden=!first;
+  pairAddress.innerHTML=d.addresses.map(a=>`<div class=srow><b>${esc(a)}</b><button type=button data-copy="${esc(a)}" aria-label="Copy address ${esc(a)}">copy</button></div>`).join('');
+  pairCopy.dataset.copy=first+' '+d.code;pairCopy.hidden=!first;pairCopy.textContent='Copy both';
+  codeCopy.dataset.copy=d.code;codeCopy.textContent='copy';
   pairCode.textContent=d.code;pairBox.hidden=false;connectNote('');
   pairTick(before);
  }catch(e){if(turn===pairTurn){pairNew.hidden=false;connectNote(e.message,true)}}
 }
 pairNew.onclick=startPairing;
-pairCopy.onclick=async()=>{
- try{await navigator.clipboard.writeText(pairCopy.dataset.text);pairCopy.textContent='Copied ✓';connectNote('Now paste it on the other PC.')}
- catch(e){connectNote('Your browser didn’t allow copying. Type the address and code on the other PC instead.',true)}};
+pairBox.onclick=async e=>{
+ const button=e.target.closest('[data-copy]');if(!button)return;
+ try{
+  await navigator.clipboard.writeText(button.dataset.copy);
+  for(const b of pairBox.querySelectorAll('[data-copy]'))b.textContent=b===button?'copied ✓':b===pairCopy?'Copy both':'copy';
+  connectNote('Now paste it on the other PC.');
+ }catch(e){connectNote('Your browser didn’t allow copying. Type the address and code on the other PC instead.',true)}};
 document.querySelector('#kill-no').onclick=()=>{showStep('home',sharedHub.name+' can see this PC, but can’t stop anything.');loadHubs()};
 document.querySelector('#kill-yes').onclick=async e=>{
  const button=e.currentTarget;button.disabled=true;
@@ -4935,7 +4996,7 @@ document.querySelector('#kill-yes').onclick=async e=>{
 document.addEventListener('click',e=>{
  if(!tpanel.hidden&&!e.target.closest('#theme'))openPicker(false);
  if(!spanel.hidden&&!e.target.closest('#spanel,#schip,#pc-add'))openSettings(false)});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){openPicker(false);openSettings(false)}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){editPcs(false);openPicker(false);openSettings(false)}});
 applyTheme(theme);
 if(!hasSharedTheme){
  const visibility=legacyVisibility();
