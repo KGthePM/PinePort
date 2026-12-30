@@ -37,6 +37,8 @@ MEMBER_SERVICES = [
 
 HUBS = {"3f9c0a7e21bd": ["attic-hub", False],
         "9b1d44c0aa07": ["living-room-media-center-01", True]}
+NEW_HUB = "5c2e8a90d1f4"
+pairing_since = None      # a made-up hub uses the code 6 s after it is shown
 
 
 def stamp(ago=0):
@@ -64,16 +66,27 @@ def fleet_reply(path):
         return 200, {"result": "sent SIGTERM to node (pid 4123) on :3000"}
     if path == f"/api/fleet/{OFFLINE}/services":
         return 502, {"error": "could not read office-nas-01", "kind": "offline"}
+    global pairing_since
     if path == "/api/hubs":
-        return 200, {"pairing": {"open": True}, "hubs": [
+        if pairing_since and time.time() - pairing_since > 6:
+            pairing_since = None
+            HUBS[NEW_HUB] = ["kitchen-tablet-pc", False]
+        return 200, {"pairing": {"open": pairing_since is not None}, "hubs": [
             {"hub_id": hub_id, "name": name, "added": stamp(9000),
              "last_seen": stamp(4), "allow_kill": allow}
             for hub_id, (name, allow) in HUBS.items()]}
     if path == "/api/pair/start":
+        pairing_since = time.time()
+        HUBS.pop(NEW_HUB, None)
         return 200, {"code": "7KQ2-M9XD-4FPA", "expires_in": 600,
                      "addresses": ["100.64.0.12:6310", "192.168.1.20:6310"]}
     if path == "/api/hubs/kill":
         return 200, {"allow_kill": True}
+    if path == "/api/pair/cancel":
+        pairing_since = None
+    if path == "/api/fleet/add":
+        return 200, {"id": MEMBER, "name": "workshop-render-tower-02",
+                     "address": "render-tower:6310"}
     if path in ("/api/pair/cancel", "/api/settings"):
         return 200, {}
     return None

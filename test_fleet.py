@@ -8,7 +8,7 @@ ephemeral port, and exercises the hub-key auth path end to end.
 
 Run: python3 test_fleet.py
 """
-import hashlib, hmac, http.client, importlib.machinery, importlib.util, io, json, os, shutil, ssl, stat, subprocess, sys, tempfile, threading, time, unittest
+import hashlib, hmac, http.client, importlib.machinery, importlib.util, io, json, os, re, shutil, ssl, stat, subprocess, sys, tempfile, threading, time, unittest
 from contextlib import contextmanager, redirect_stdout
 from unittest import mock
 
@@ -876,6 +876,10 @@ class FleetHub(PairingRig):
             mock.patch.object(pp, "_hub_locked_until", 0.0),
             mock.patch.object(pp, "_hub_last_flush", 0.0),
             mock.patch.object(pp, "HOST", "member-pc"),
+            # never the real preferences or first-seen times of this PC
+            mock.patch.object(pp, "UI_PREFERENCES_FILE", os.path.join(td.name, "ui.json")),
+            mock.patch.object(pp, "SEEN_FILE", os.path.join(td.name, "seen.json")),
+            mock.patch.object(pp_hub, "SEEN_FILE", os.path.join(td.name, "hub-seen.json")),
             mock.patch.object(pp_hub, "_member_cache", {}),
             mock.patch.object(pp_hub, "_member_seen", {}),
             mock.patch.object(pp_hub, "_local_card", {"until": 0.0, "card": None}),
@@ -1440,6 +1444,47 @@ class FleetPage(unittest.TestCase):
         self.assertIn("where=base?' on '+name:''", pp.PAGE)
         self.assertIn("confirm('kill '+b.dataset.n+' on port '+b.dataset.p+where+'?')",
                       pp.PAGE)
+
+    @unittest.skipUnless(shutil.which("node"), "Page script test requires Node.js")
+    def test_switching_pcs_never_keeps_the_other_pcs_addon_cards(self):
+        """Both PCs often have the same add-ons, so the names alone can't tell."""
+        def cut(start, end):
+            at = pp.PAGE.index(start)
+            return pp.PAGE[at:pp.PAGE.index(end, at)]
+        script = """
+const assert=require('node:assert/strict');
+const boxes={'#addons-top':[],'#addons':[]},loads=[];
+const make=()=>({hidden:false,querySelector(q){return this[q]??={}} });
+const document={createElement:make,querySelector:q=>({
+ set innerHTML(v){boxes[q].length=0},appendChild(el){boxes[q].push(el)}})};
+const ADDONS=['docker','needle'],foldable=()=>{},markPc=()=>{},clearPc=()=>{},refresh=()=>{},
+ pcById=id=>({name:id}),loadAddon=name=>loads.push(selectedPc+':'+name);
+let selectedPc='local',pcTurn=0,refreshAbort,pendingRefresh,gpuData,gpuHtml;
+""" + cut("const TOP_ORDER=", "/* the same card reads") + cut("function selectPc(", "pcsBox.add") + """
+showAddons(ADDONS);
+const own=[...boxes['#addons-top']];
+selectPc('b');showAddons(['docker','needle']);   // its reply names the same add-ons
+const theirs=[...boxes['#addons-top']];
+assert.equal(theirs.length,2);assert.ok(!theirs.includes(own[0]));
+assert.equal(theirs[0].button.hidden,true);
+selectPc('local');
+const back=boxes['#addons-top'];
+assert.equal(back.length,2);assert.ok(!back.includes(theirs[0]));
+assert.equal(back[0].button.hidden,false);
+assert.deepEqual(loads.slice(-2),['local:needle','local:docker']);
+"""
+        subprocess.run([shutil.which("node"), "-"], input=script.encode(),
+                       check=True, timeout=10)
+
+    def test_connecting_pcs_is_one_flow_without_the_word_hub(self):
+        section = pp.PAGE[pp.PAGE.index("<section id=connect>"):]
+        section = section[:section.index("</section>")]
+        for step in ("home", "choose", "share", "shared", "add", "added"):
+            self.assertEqual(len(re.findall(rf"data-step={step}\b", section)), 1)
+        words = re.sub(r"<[^>]*>", " ", section).lower()
+        self.assertNotIn("hub", words)
+        # Looking only is the first answer; stopping services takes a second one.
+        self.assertLess(section.index("id=kill-no"), section.index("id=kill-yes"))
 
     @unittest.skipUnless(shutil.which("node"), "Card rendering test requires Node.js")
     def test_cards_escape_and_hide_meters(self):

@@ -124,20 +124,25 @@ only one you need to open on your phone. Install PinePort 0.21.0 or newer on
 every PC first. The hub must be able to reach the others on port 6310, over your
 LAN or a VPN such as Tailscale.
 
-1. On the PC you want to see, open **Settings → Let a hub see this PC** and tap
-   **show a code**. The code works once, for 10 minutes. This PC's address is
-   shown below it. **copy** copies both.
-2. On the hub, open **Settings → Add a PC**. Paste to fill in the address and the
-   code together, or type them, then tap **add PC**. If the PC can't be reached
-   and more than one address was shown, try the other one.
-3. **My PCs** appears at the top of the hub's page. Tap a card to see that PC's
-   services, stats and add-ons. Tap the hub's own card to go back.
+1. On the PC you want to see, open **Settings → Connect PCs** and tap **Let
+   another PC see this one**. It shows a code and this PC's address. The code
+   works once, for 10 minutes. **Copy address and code** copies both.
+2. On the hub, open **Settings → Connect PCs** and tap **See my other PCs from
+   here**. Paste to fill in both boxes, or type them, then tap **Connect**. If the
+   PC can't be reached and it showed a second address, try that one.
+3. The first PC then asks whether the hub can also stop services there. **No, just
+   look** is the safe answer.
+4. **My PCs** appears at the top of the hub's page. Tap a card to see that PC's
+   services, stats and add-ons. Tap the hub's own card to go back, or **Add a PC**
+   at the end to connect another one.
 
-A hub can only look, until you let it do more. To stop services from the hub,
-open **Settings → Hubs that can see this PC** on the other PC and turn on
-**Allow kill** for that hub. The hub can then stop anything PinePort can stop
-there, including system services and PinePort itself. The last 200 remote kills
-are kept in `pineports-hub-log.json` on that PC.
+On PinePort 0.21 and 0.22 the first step is called **Let a hub see this PC**, and
+the second **Add a PC**.
+
+A hub can only look, until you let it do more. To change that later, use **Allow
+kill** under **Settings → Connected PCs** on the other PC. The hub can then stop
+anything PinePort can stop there, including system services and PinePort itself.
+The last 200 remote kills are kept in `pineports-hub-log.json` on that PC.
 
 To unpair, tap **remove** on either PC. Changing a PIN does not unpair anything.
 Pairings are stored next to the PIN file. `pineports-fleet.json` on the hub holds
