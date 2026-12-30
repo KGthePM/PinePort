@@ -51,7 +51,7 @@ except ImportError:
 # Windows keeps the same filenames under %APPDATA%\pineports\; Linux keeps
 # ~/.config/ as before. One base dir, computed once.
 IS_WIN = sys.platform == "win32"
-VERSION = "0.24.0"
+VERSION = "0.25.0"
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 WINDOWS_MANAGER = os.path.join(ROOT_DIR, "windows", "pineports.ps1")
 
@@ -3957,9 +3957,9 @@ border-radius:3px;vertical-align:middle;margin-left:.35rem;overflow:hidden}
 .meter i{display:block;height:100%;background:var(--accent);border-radius:3px}
 .warn i{background:var(--warn)}.crit i{background:var(--kill)}
 /* theme picker and settings */
-#controls{display:flex;align-items:flex-start;gap:.5rem;margin:0 0 .8rem}
+#controls{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.5rem;margin:0 0 .8rem}
 #preferences-status:not(:empty){margin:0 0 .8rem;color:var(--kill);font-size:.75rem}
-#theme{margin:0;flex:1;min-width:0}
+#theme{display:contents}   /* so the panel gets a full-width line under both chips */
 #theme button,#schip{display:inline-flex;align-items:center;gap:.45rem;background:transparent;color:var(--fg);
 border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem .3rem .4rem;font-size:.8rem}
 #theme button:hover,#schip:hover,#schip[aria-expanded=true]{background:var(--barbg);color:var(--fg)}
@@ -3967,18 +3967,25 @@ border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem .3rem .4re
 #theme .sw{width:1rem;height:1rem;border-radius:50%;flex:none}
 #tchip .car{color:var(--dim);font-size:.7em;transition:transform .2s}
 #tchip[aria-expanded=true] .car{transform:rotate(180deg)}
-#tpanel{margin-top:.5rem;padding:.7rem;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+#tpanel{order:1;flex:0 0 100%;box-sizing:border-box;padding:.7rem;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
 #tpanel[hidden]{display:none}
 #tpanel h3{font-size:.68rem;font-weight:normal;letter-spacing:.15em;text-transform:uppercase;color:var(--dim);margin:.8rem 0 .4rem}
-#tpanel h3:first-child{margin-top:0}
+#tpanel section:first-child h3{margin-top:0}
 #tpanel .tg{display:grid;grid-template-columns:repeat(auto-fill,minmax(6.5rem,1fr));gap:.4rem}
 #tpanel button{border-radius:6px;min-height:2.3rem;width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #tpanel .tn{white-space:normal;text-align:left}
 #tpanel button.sel{border-color:var(--accent);color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
-#spanel{margin:-.25rem 0 1.2rem;padding:.85rem;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+#spanel{margin:-.25rem 0 1.2rem;padding:.2rem .85rem;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
  #spanel[hidden],#spanel section[hidden]{display:none}
- #spanel section:not([hidden])~section:not([hidden]){border-top:1px solid var(--line);margin-top:.9rem;padding-top:.9rem}
-#spanel h2{font-size:.8rem;color:var(--accent);margin:0 0 .65rem}
+ #spanel section:not([hidden])~section:not([hidden]){border-top:1px solid var(--line)}
+#spanel h2{font-size:.8rem;color:var(--accent);margin:0}
+#spanel summary,#spanel .srow.line{display:flex;align-items:center;justify-content:space-between;gap:.75rem;min-height:2.75rem}
+#spanel .srow.line{padding:.4rem 0}
+#spanel summary{cursor:pointer;list-style:none}#spanel summary::-webkit-details-marker{display:none}
+#spanel summary h2{flex:1;min-width:0}
+#spanel summary::after{content:'▸';color:var(--dim);font-size:.75rem}#spanel details[open]>summary::after{content:'▾'}
+#spanel .now,#spanel .line small{color:var(--dim);font-size:.75rem}#spanel .line small{display:block;margin-top:.1rem}
+#spanel details[open]{padding-bottom:.85rem}#spanel [open] #connect-now{display:none}
 #spanel .srow{display:flex;align-items:center;justify-content:space-between;gap:.75rem}
 #button-controls,#button-controls .stepper{display:flex;align-items:center;gap:.4rem}
 #button-controls{flex-wrap:wrap;font-size:.8rem}
@@ -4009,10 +4016,15 @@ border-radius:4px;padding:.45rem .55rem;font:inherit;letter-spacing:.18em}
 #spanel #button-controls button{padding:.35rem .5rem;font-size:.8rem;min-height:2rem}
 #spanel #button-controls button:disabled{cursor:default}
 #spanel #button-controls .stepper button{font:1rem system-ui;min-width:2rem;padding:0}
-#smsg{min-height:1.1rem;margin-top:.65rem;color:var(--accent);font-size:.75rem}
+#smsg:not(:empty){margin:.2rem 0 .65rem}#smsg{color:var(--accent);font-size:.75rem}
 #smsg.err{color:var(--kill)}
-@media (max-width:600px){#spanel form{grid-template-columns:1fr 1fr}#spanel form label:first-child,#spanel #pc-form label{grid-column:1/-1}
-#spanel .srow{align-items:flex-start}}
+@media (max-width:600px){#spanel #pc-form label{grid-column:1/-1}}
+@media (max-width:600px){
+#tpanel:not([hidden]){display:flex;gap:1.1rem;overflow-x:auto;overscroll-behavior-x:contain}
+#tpanel section{flex:none}#tpanel h3{margin-top:0;position:sticky;left:0;width:max-content}
+#tpanel .tg{grid-template:repeat(2,auto)/none;grid-auto-flow:column;grid-auto-columns:max-content}
+}
+@media (hover:none){#tpanel{scrollbar-width:none}}
 /* My PCs: one card per paired PC. The cards are buttons, so undo what skins do to buttons */
 #fleet{margin:0 0 1.2rem}
 #fleet h2{font-size:.95rem;color:var(--accent);margin:0 0 .4rem}
@@ -4157,7 +4169,7 @@ __TOKYO_SCENE__
 <div id=tpanel hidden></div></div><button id=schip aria-expanded=false aria-controls=spanel>⚙ settings</button></div>
 <div id=preferences-status role=status></div>
 <div id=spanel hidden>
-<section id=connect><h2 id=connect-title tabindex=-1>Connected PCs</h2>
+<section id=connect><details name=settings><summary><h2 id=connect-title tabindex=-1>Connected PCs</h2><span class=now id=connect-now></span></summary>
 <div data-step=home>
 <p class=hint id=connect-none>See your other PCs on this page, or let one of them see this PC.</p>
 <ul class=peers id=pc-list></ul><ul class=peers id=hub-list></ul>
@@ -4192,16 +4204,11 @@ __TOKYO_SCENE__
 <button type=button class="big go" id=added-see>See it now</button>
 <button type=button class=big id=added-more>Add another</button></div>
 <p class=hint id=connect-msg role=status></p>
-<button type=button id=connect-back hidden>cancel</button></section>
-<section id=startup-setting hidden><h2>Windows startup</h2><div class=srow><span id=startup-state></span><button id=startup-toggle type=button></button></div></section>
-<section id=auto-update-setting hidden><h2>Automatic updates</h2><div class=srow><span>Install updates when PinePort starts.</span>
+<button type=button id=connect-back hidden>cancel</button></details></section>
+<section id=startup-setting hidden><div class="srow line"><div><h2>Windows startup</h2><small id=startup-state></small></div><button id=startup-toggle type=button></button></div></section>
+<section id=auto-update-setting hidden><div class="srow line"><div><h2>Automatic updates</h2><small>Installed when PinePort starts</small></div>
 <button id=auto-update-toggle type=button role=switch aria-label="Automatic updates" aria-checked=false>Off</button></div></section>
-<section><h2>Change dashboard PIN</h2><form id=pin-form>
-<label>Current PIN<input id=pin-current type=password inputmode=numeric pattern="[0-9]{4}" minlength=4 maxlength=4 autocomplete=current-password required></label>
-<label>New PIN<input id=pin-new type=password inputmode=numeric pattern="[0-9]{4}" minlength=4 maxlength=4 autocomplete=new-password required></label>
-<label>Confirm PIN<input id=pin-confirm type=password inputmode=numeric pattern="[0-9]{4}" minlength=4 maxlength=4 autocomplete=new-password required></label>
-<button type=submit>change PIN</button></form></section>
-<section id=button-setting><h2>Service buttons · <span id=button-device></span></h2>
+<section id=button-setting><details name=settings><summary><h2>Service buttons</h2><span class=now><span id=button-device></span> · <span id=button-now></span></span></summary>
 <div id=button-controls>
 <div class=stepper>
 <button type=button id=button-smaller aria-label="Decrease button height">←</button>
@@ -4216,7 +4223,13 @@ __TOKYO_SCENE__
 <label><input type=checkbox id=show-kill checked><span id=kill-label>Kill</span></label>
 </div>
 <p>Saved separately for mobile and desktop.</p>
-</section><div id=smsg role=status aria-live=polite></div>
+</details></section>
+<section><details name=settings><summary><h2>Change dashboard PIN</h2></summary><form id=pin-form>
+<label>Current PIN<input id=pin-current type=password inputmode=numeric pattern="[0-9]{4}" minlength=4 maxlength=4 autocomplete=current-password required></label>
+<label>New PIN<input id=pin-new type=password inputmode=numeric pattern="[0-9]{4}" minlength=4 maxlength=4 autocomplete=new-password required></label>
+<label>Confirm PIN<input id=pin-confirm type=password inputmode=numeric pattern="[0-9]{4}" minlength=4 maxlength=4 autocomplete=new-password required></label>
+<button type=submit>change PIN</button></form></details></section>
+<div id=smsg role=status aria-live=polite></div>
 </div>
 <section id=fleet hidden><h2>My PCs <small id=pcs-hint role=status></small></h2><div id=pcs><button type=button class=pc id=pc-add aria-label="Connect another PC"><span aria-hidden=true>+</span>Add a PC</button></div></section>
 <div id=stats></div>
@@ -4324,11 +4337,15 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
    }
   });
 function applyTheme(t){theme=t;
+ /* skins have wider or narrower type: keep the tapped swatch under the finger */
+ const chip=document.querySelector(`#tpanel [data-t="${t}"]`),was=chip.getBoundingClientRect().left;
  paint(t);
  const killLabel=THEMES[t]?._killLabel||'Kill';
  document.documentElement.style.setProperty('--kill-label',JSON.stringify(killLabel));
  document.querySelector('#kill-label').textContent=killLabel;
  document.querySelectorAll('#tpanel button').forEach(el=>el.classList.toggle('sel',el.dataset.t===t));
+ const hold=()=>{tpanel.scrollLeft+=chip.getBoundingClientRect().left-was};
+ hold();if(!tpanel.hidden)document.fonts.ready.then(hold);   // a skin's own font arrives a moment later
  document.querySelector('#tchip .sw').style.background=swatch(t);
  document.querySelector('#tchip .tn').textContent=themeLabel(t);}
 function rate(b){return b==null?'–':b>=1048576?(b/1048576).toFixed(1)+'MB/s':b>=1024?Math.round(b/1024)+'KB/s':b+'B/s'}
@@ -4368,6 +4385,7 @@ function renderButtonSettings(){
  currentHeight=height??normalButtonHeight();
  document.querySelector('#button-device').textContent=device==='mobile'?'Mobile':'Desktop';
  if(buttonHeight.value!==currentHeight+' px')buttonHeight.value=currentHeight+' px';
+ document.querySelector('#button-now').textContent=currentHeight+' px';
  smaller.disabled=currentHeight<=18;
  larger.disabled=currentHeight>=40;
  defaultSize.disabled=height==null;
@@ -4692,8 +4710,8 @@ function swatch(t){return t==='auto'?`linear-gradient(135deg,${THEMES.midnight.a
 const GLOW=['phosphor','amber'],names=Object.keys(THEMES),tchip=document.querySelector('#tchip'),tpanel=document.querySelector('#tpanel');
 tpanel.innerHTML=[['Colors',['auto',...names.filter(t=>!GLOW.includes(t)&&!THEMES[t]._fx)]],
  ['Glow',names.filter(t=>GLOW.includes(t))],['Skins ✦',names.filter(t=>THEMES[t]._fx)]]
- .filter(([,ts])=>ts.length).map(([g,ts])=>`<h3>${g}</h3><div class=tg>`+ts.map(t=>
-  `<button data-t="${t}" title="${t==='auto'?'follows your OS light/dark setting':themeLabel(t)}"><span class=sw style="background:${swatch(t)}"></span><span class=tn>${themeLabel(t)}</span></button>`).join('')+'</div>').join('');
+ .filter(([,ts])=>ts.length).map(([g,ts])=>`<section><h3>${g}</h3><div class=tg>`+ts.map(t=>
+  `<button data-t="${t}" title="${t==='auto'?'follows your OS light/dark setting':themeLabel(t)}"><span class=sw style="background:${swatch(t)}"></span><span class=tn>${themeLabel(t)}</span></button>`).join('')+'</div></section>').join('');
 tpanel.querySelectorAll('button').forEach(el=>el.onclick=()=>savePreferences({theme:el.dataset.t}));
  const schip=document.querySelector('#schip'),spanel=document.querySelector('#spanel'),
   startupSetting=document.querySelector('#startup-setting'),startupState=document.querySelector('#startup-state'),
@@ -4773,8 +4791,14 @@ async function apiJson(url,options){
   if(data.startup&&data.startup.supported)renderStartup(data.startup);
   else{startupState.textContent=data.startup&&data.startup.error||'Startup setting unavailable';startupToggle.hidden=true;}}
  catch(e){settingsMessage(e.message,true)}}
-function openPicker(o){tpanel.hidden=!o;tchip.setAttribute('aria-expanded',o);if(o)openSettings(false)}
-function openSettings(o){spanel.hidden=!o;schip.setAttribute('aria-expanded',o);if(o){openPicker(false);if(connectStep==='added')showStep('home');renderButtonSettings();loadSettings();loadHubs()}}
+function openPicker(o){tpanel.hidden=!o;tchip.setAttribute('aria-expanded',o);if(!o)return;
+ openSettings(false);
+ /* on a phone the row swipes sideways: start at the current theme */
+ const at=tpanel.querySelector('.sel').getBoundingClientRect(),box=tpanel.getBoundingClientRect();
+ tpanel.scrollLeft+=at.left-box.left-(box.width-at.width)/2}
+function openSettings(o){spanel.hidden=!o;schip.setAttribute('aria-expanded',o);if(o){openPicker(false);if(connectStep==='added')showStep('home');
+ for(const d of spanel.querySelectorAll('details'))d.open=connectStep!=='home'&&connectBox.contains(d);
+ renderButtonSettings();loadSettings();loadHubs()}}
 tchip.onclick=()=>openPicker(tpanel.hidden);
 schip.onclick=()=>openSettings(spanel.hidden);
  startupToggle.onclick=async()=>{
@@ -4822,12 +4846,17 @@ function showStep(step,message=''){
  for(const el of connectBox.querySelectorAll('[data-step]'))el.hidden=el.dataset.step!==step;
  connectBack.hidden=step==='home'||step==='shared';
  connectBack.textContent=step==='added'?'done':'cancel';
- connectNote(message);
+ connectNote(message);connectedNote();
  /* the tapped button is gone now; don't pull the focus out of another setting */
  const at=document.activeElement;
- if(!at||at===document.body||connectBox.contains(at))connectTitle.focus();
+ if(!at||at===document.body||connectBox.contains(at)){
+  if(step!=='home')connectBox.querySelector('details').open=true;
+  connectTitle.focus();
+ }
 }
 function connectedNote(){
+ const n=hubs.length+fleet.filter(pc=>!pc.local).length;
+ document.querySelector('#connect-now').textContent=connectStep!=='home'?'not finished':n||'none';
  document.querySelector('#connect-none').hidden=hubs.length>0||fleet.some(pc=>!pc.local);
 }
 function pairingError(message,address){
@@ -4858,6 +4887,7 @@ document.querySelector('#pc-add').onclick=()=>{
  openSettings(true);
  /* a code that is showing, or a question that is waiting, comes first */
  if(connectStep!=='share'&&connectStep!=='shared')showStep('add');
+ connectBox.querySelector('details').open=true;
  connectBox.scrollIntoView({block:'nearest'});
 };
 connectBack.onclick=async()=>{
@@ -4915,7 +4945,7 @@ async function loadHubs(){
   /* A code is shown once. After a reload it can only be replaced or cancelled. */
   pairOpen.hidden=pairEnds>0||!d.pairing?.open;
   return d;
- }catch(e){if(connectStep==='home')connectNote(e.message,true)}}
+ }catch(e){if(connectStep==='home'){connectNote(e.message,true);document.querySelector('#connect-now').textContent='can’t read'}}}
 async function allowKill(hub,allow){
  const {allow_kill}=await postJson('/api/hubs/kill',{hub_id:hub.hub_id,allow});
  await loadHubs();
