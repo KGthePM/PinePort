@@ -51,7 +51,7 @@ except ImportError:
 # Windows keeps the same filenames under %APPDATA%\pineports\; Linux keeps
 # ~/.config/ as before. One base dir, computed once.
 IS_WIN = sys.platform == "win32"
-VERSION = "0.21.0"
+VERSION = "0.22.0"
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 WINDOWS_MANAGER = os.path.join(ROOT_DIR, "windows", "pineports.ps1")
 
@@ -1294,6 +1294,28 @@ def pair_start():
     # expires_in: the page counts down without trusting the phone's clock
     return {"code": grouped, "expires_at": expires, "expires_in": PAIR_WINDOW,
             "ca_fingerprint": fingerprint}
+
+
+def _source_ip(target):
+    """The address this PC would reach `target` from, or None. Connecting a
+    UDP socket only picks the route; nothing is sent."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect((target, 9))
+            return s.getsockname()[0]
+    except OSError:
+        return None
+
+
+def pair_addresses(used, port):
+    """Addresses a hub can try, best first: the one this browser reached us
+    on, then Tailscale (100.100.100.100 is its own DNS), then the LAN. Asking
+    the routes leaves out Docker's networks, which no other PC can reach."""
+    found = []
+    for ip in (used, _source_ip("100.100.100.100"), _source_ip("192.0.2.1")):
+        if ip and ip not in found and not ipaddress.ip_address(ip).is_loopback:
+            found.append(ip)
+    return [format_member_address(ip, port) for ip in found]
 
 
 def pairing_state():
@@ -4015,6 +4037,8 @@ html[data-fx=tet] #pcs .pc{font-size:.5rem}html[data-fx=tet] .pc-name{font-size:
 #spanel #pc-form{grid-template-columns:repeat(2,minmax(0,1fr))}
 #spanel #pc-form input{letter-spacing:normal}#pc-code:not(:placeholder-shown){text-transform:uppercase}
 #pair-code{display:block;margin:.6rem 0 .2rem;font:700 1.5rem/1.3 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.05em;color:var(--fg);white-space:nowrap}
+#pair-address{margin:.2rem 0 .5rem;font-size:.8rem;color:var(--dim);overflow-wrap:break-word}
+#pair-address b{color:var(--fg);user-select:all;-webkit-user-select:all}#pair-left{flex:1}
 #pair-open .srow{font-size:.8rem}
 .peers{list-style:none;margin:0;padding:0;font-size:.8rem}
 .peers li{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;padding:.35rem 0}
@@ -4146,13 +4170,14 @@ __TOKYO_SCENE__
 <label>Address<input id=pc-address required maxlength=259 placeholder="office-pc:6310" autocomplete=off autocapitalize=off autocorrect=off spellcheck=false></label>
 <label>Code<input id=pc-code required maxlength=20 placeholder="ABCD-EFGH-JKLM" autocomplete=off autocapitalize=characters autocorrect=off spellcheck=false></label>
 <button type=submit>add PC</button></form>
-<p class=hint>To get a code, open Settings on the other PC and tap “Let a hub see this PC”.</p>
+<p class=hint>To get a code, open Settings on the other PC and tap “Let a hub see this PC”. Tap copy there, then paste here to fill in both.</p>
 <p class=hint id=pc-msg role=status></p></section>
 <section id=pcs-setting hidden><h2>PCs on this hub</h2><ul class=peers id=pc-list></ul></section>
 <section><h2>Let a hub see this PC</h2>
 <button type=button id=pair-start>show a code</button>
 <div id=pair-open hidden><output id=pair-code></output>
-<div class=srow><span id=pair-left></span><button type=button id=pair-cancel>cancel</button></div></div>
+<p id=pair-address hidden></p>
+<div class=srow><span id=pair-left></span><button type=button id=pair-copy hidden>copy</button><button type=button id=pair-cancel>cancel</button></div></div>
 <p class=hint>The hub can read this PC’s services and stats. It can’t stop anything unless you turn on Allow kill for it.</p>
 <p class=hint id=hub-msg role=status></p></section>
 <section id=hubs-setting hidden><h2>Hubs that can see this PC</h2><ul class=peers id=hub-list></ul></section>
@@ -4703,7 +4728,8 @@ pinForm.onsubmit=async e=>{e.preventDefault();settingsMessage('');
  catch(e){submit.disabled=false;settingsMessage(e.message,true)}};
 /* pairing: this PC as a hub (Add a PC) and as a PC that a hub can see */
 const pcForm=document.querySelector('#pc-form'),pairStart=document.querySelector('#pair-start'),pairOpen=document.querySelector('#pair-open'),
- pairCode=document.querySelector('#pair-code'),pairLeft=document.querySelector('#pair-left');
+ pairCode=document.querySelector('#pair-code'),pairLeft=document.querySelector('#pair-left'),
+ pairAddress=document.querySelector('#pair-address'),pairCopy=document.querySelector('#pair-copy');
 const postJson=(url,data={})=>apiJson(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
 function hint(id,message,error=false){const el=document.querySelector(id);el.textContent=message;el.classList.toggle('err',error)}
 function pairingError(message,address){
@@ -4711,6 +4737,13 @@ function pairingError(message,address){
   'wrong code':'Code doesn’t match. After three wrong tries the other PC needs a new code.','already added':'That PC is already on this hub.',
   'invalid address':'That isn’t an address. Use a name or IP, like office-pc or 192.168.1.20:6310.'}[message]||message;
 }
+/* "copy" on the other PC gives its address and code together: one paste fills both boxes */
+pcForm.addEventListener('paste',e=>{
+ const both=/^\\s*(\\S+)\\s+([A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4})\\s*$/i.exec(e.clipboardData?.getData('text')||'');
+ if(!both)return;
+ e.preventDefault();
+ document.querySelector('#pc-address').value=both[1];document.querySelector('#pc-code').value=both[2];
+});
 pcForm.onsubmit=async e=>{e.preventDefault();
  const address=document.querySelector('#pc-address').value.trim(),code=document.querySelector('#pc-code').value,submit=pcForm.querySelector('button');
  submit.disabled=true;hint('#pc-msg','Pairing…');
@@ -4742,7 +4775,7 @@ async function loadHubs(){
    <button type=button role=switch data-allow="${esc(h.hub_id)}" aria-checked=${h.allow_kill===true} aria-label="Allow kill from ${esc(h.name)}">Allow kill: ${h.allow_kill===true?'On':'Off'}</button>
    <button type=button data-hub="${esc(h.hub_id)}" aria-label="Remove ${esc(h.name)}">remove</button></li>`).join('');
   /* The code is shown once. After a reload the window can only be replaced or closed. */
-  if(!pairEnds){pairOpen.hidden=!d.pairing?.open;pairCode.hidden=true;pairLeft.textContent='A code is still active.'}
+  if(!pairEnds){pairOpen.hidden=!d.pairing?.open;pairCode.hidden=pairAddress.hidden=pairCopy.hidden=true;pairLeft.textContent='A code is still active.'}
   return d;
  }catch(e){hint('#hub-msg',e.message,true)}}
 hubList.onclick=async e=>{
@@ -4780,10 +4813,17 @@ pairStart.onclick=async()=>{
  try{await loadHubs();
   const before=new Set(hubs.map(h=>h.hub_id+h.added)),d=await postJson('/api/pair/start');
   clearTimeout(pairTimer);pairEnds=Date.now()+d.expires_in*1000;
+  const [first,...others]=d.addresses;
+  pairAddress.innerHTML=first?`Address: <b>${esc(first)}</b>${others.map(a=>` or <b>${esc(a)}</b>`).join('')}`:'';
+  pairCopy.dataset.text=[first,d.code].filter(Boolean).join(' ');pairCopy.textContent='copy';
+  pairAddress.hidden=!first;pairCopy.hidden=false;
   pairCode.textContent=d.code;pairCode.hidden=pairOpen.hidden=false;pairStart.textContent='show a new code';
   pairTick(before)}
  catch(e){hint('#hub-msg',e.message,true)}
  finally{pairStart.disabled=false}};
+pairCopy.onclick=async()=>{
+ try{await navigator.clipboard.writeText(pairCopy.dataset.text);pairCopy.textContent='copied';hint('#hub-msg','Now paste it into Add a PC on the hub.')}
+ catch(e){hint('#hub-msg','Your browser didn’t allow copying. Type the address and code instead.',true)}};
 document.querySelector('#pair-cancel').onclick=async()=>{
  try{await postJson('/api/pair/cancel');endPairing('')}catch(e){hint('#hub-msg',e.message,true)}};
 document.addEventListener('click',e=>{
@@ -5130,7 +5170,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             if self.path == "/api/pair/start":
-                self._send_json(200, pair_start())
+                self._send_json(200, {**pair_start(), "addresses": pair_addresses(
+                    self.connection.getsockname()[0], self.server.server_address[1])})
             elif self.path == "/api/pair/cancel":
                 pair_cancel()
                 self._send_json(200, {"ok": True})

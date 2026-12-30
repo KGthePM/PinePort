@@ -70,7 +70,8 @@ def fleet_reply(path):
              "last_seen": stamp(4), "allow_kill": allow}
             for hub_id, (name, allow) in HUBS.items()]}
     if path == "/api/pair/start":
-        return 200, {"code": "7KQ2-M9XD-4FPA", "expires_in": 600}
+        return 200, {"code": "7KQ2-M9XD-4FPA", "expires_in": 600,
+                     "addresses": ["100.64.0.12:6310", "192.168.1.20:6310"]}
     if path == "/api/hubs/kill":
         return 200, {"allow_kill": True}
     if path in ("/api/pair/cancel", "/api/settings"):

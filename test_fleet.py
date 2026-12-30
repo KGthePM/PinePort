@@ -539,6 +539,27 @@ class PairingMember(PairingRig):
             self.assertEqual(status, 403)
             self.assertIn(b"not authorized", body)
 
+    def test_addresses_start_with_the_one_in_use_and_skip_loopback(self):
+        routes = {"100.100.100.100": "100.64.0.12", "192.0.2.1": "192.168.1.20"}
+        with mock.patch.object(pp, "_source_ip", routes.get):
+            for used, expected in (
+                    ("192.168.1.20", ["192.168.1.20:6310", "100.64.0.12:6310"]),
+                    ("127.0.0.1", ["100.64.0.12:6310", "192.168.1.20:6310"])):
+                self.assertEqual(pp.pair_addresses(used, 6310), expected)
+        # no Tailscale: both routes give the LAN address; offline: neither does
+        with mock.patch.object(pp, "_source_ip", return_value="192.168.1.20"):
+            self.assertEqual(pp.pair_addresses("127.0.0.1", 6310), ["192.168.1.20:6310"])
+        with mock.patch.object(pp, "_source_ip", return_value=None):
+            self.assertEqual(pp.pair_addresses("127.0.0.1", 6310), [])
+
+    def test_pair_start_route_gives_addresses_a_hub_accepts(self):
+        with self.member() as port, \
+                mock.patch.object(pp, "_source_ip", return_value="192.168.1.20"):
+            _status, cookie = self._login(port)
+            _status, body = self._post_json(port, "/api/pair/start", {}, {"Cookie": cookie})
+            address, = json.loads(body)["addresses"]
+            self.assertEqual(pp.parse_member_address(address), ("192.168.1.20", port))
+
     def test_pair_route_end_to_end_over_https(self):
         with self.member() as port:
             status, cookie = self._login(port)

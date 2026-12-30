@@ -125,10 +125,11 @@ every PC first. The hub must be able to reach the others on port 6310, over your
 LAN or a VPN such as Tailscale.
 
 1. On the PC you want to see, open **Settings → Let a hub see this PC** and tap
-   **show a code**. The code works once, for 10 minutes.
-2. On the hub, open **Settings → Add a PC**. Type the other PC's address and the
-   code, then tap **add PC**. If its name isn't found, use its IP address, such
-   as `192.168.1.20:6310`.
+   **show a code**. The code works once, for 10 minutes. This PC's address is
+   shown below it. **copy** copies both.
+2. On the hub, open **Settings → Add a PC**. Paste to fill in the address and the
+   code together, or type them, then tap **add PC**. If the PC can't be reached
+   and more than one address was shown, try the other one.
 3. **My PCs** appears at the top of the hub's page. Tap a card to see that PC's
    services, stats and add-ons. Tap the hub's own card to go back.
 
