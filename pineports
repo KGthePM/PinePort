@@ -6,12 +6,14 @@ Usage:
   ports kill <port>     stop whatever listens on <port>
   ports -w / --web      serve HTTPS web UI on :6310
   ports --set-pin       create or replace the web UI PIN
+  ports --pair <addr> <code>  pair this hub to a member PC (its one-time code)
 """
 import sys
 if sys.version_info < (3, 11):
     raise SystemExit("PinePort requires Python 3.11 or newer")
 
-import base64, hashlib, ipaddress, json, os, re, secrets, shutil, signal, socket, ssl, subprocess, threading, time
+import base64, functools, hashlib, hmac, http.client, ipaddress, json, math, os, re, secrets, shutil, signal, socket, ssl, subprocess, threading, time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPException
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -49,7 +51,7 @@ except ImportError:
 # Windows keeps the same filenames under %APPDATA%\pineports\; Linux keeps
 # ~/.config/ as before. One base dir, computed once.
 IS_WIN = sys.platform == "win32"
-VERSION = "0.20.1"
+VERSION = "0.21.0"
 ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 WINDOWS_MANAGER = os.path.join(ROOT_DIR, "windows", "pineports.ps1")
 
@@ -64,6 +66,9 @@ def CONFIG_PATH(fname):
 LABELS = CONFIG_PATH("pineports-labels.conf")
 PIN_FILE = CONFIG_PATH("pineports-pin")
 UI_PREFERENCES_FILE = CONFIG_PATH("pineports-ui.json")
+HUBS_FILE = CONFIG_PATH("pineports-hubs.json")
+HUB_LOG_FILE = CONFIG_PATH("pineports-hub-log.json")
+FLEET_FILE = CONFIG_PATH("pineports-fleet.json")
 CA_KEY_FILE = CONFIG_PATH("pineports-ca.key")
 CA_CERT_FILE = CONFIG_PATH("pineports-ca.crt")
 TLS_KEY_FILE = CONFIG_PATH("pineports-tls.key")
@@ -147,6 +152,9 @@ def settings_snapshot():
                        f"dashboard still runs {installed_version}. A manual git "
                        "pull doesn't update the running service — use the "
                        "update button or run install.sh."}
+    # hub mode: pairing window state for this PC, and how many hubs may read it
+    snapshot["pairing"] = pairing_state()
+    snapshot["hubs"] = len(read_hubs()["hubs"])
     return snapshot
 
 # ---------- dashboard updates ----------
@@ -1025,6 +1033,806 @@ def check_auth(handler):
             if session_pin and secrets.compare_digest(session_pin, current_pin):
                 return True
             SESSIONS.pop(token, None)
+    return False
+
+
+# ---------- hub keys (member side) ----------
+# A hub (another PinePort acting as a dashboard for several PCs) authenticates
+# with `Authorization: PinePort-Hub <hub_id>:<key>`. Only the raw key holder
+# can speak for a hub, so the file stores only the SHA-256 of each key. A hub
+# key reaches ONLY the read routes a hub needs, /api/hubs/forget, and /api/kill
+# while this PC allows that hub to; everything else still demands the member's
+# own PIN cookie.
+
+HUB_KEY_MAX_FAILS = 20   # same shape as the login throttle below/above
+HUB_KEY_LOCKOUT = 300    # seconds of refused hub calls after 20 bad keys
+HUB_RATE_LIMIT = 5       # good hub calls allowed per second, per hub
+_hubs_lock = threading.RLock()  # held across read-change-save
+_hubs_ok = True          # False while the file is unreadable: never overwrite it
+_hub_key_fails = 0
+_hub_locked_until = 0.0
+_hub_call_times = {}     # hub_id -> recent good-call timestamps
+_hub_seen = {}           # hub_id -> last good call, newer than the file's copy
+_hub_last_flush = 0.0    # last_seen is written to disk at most once a minute
+
+
+def _utcnow():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def read_hubs():
+    """-> {"version": 1, "hubs": [...]}. A missing file reads as empty; a
+    broken or unknown-version file also reads as empty but flags the store
+    broken so saves are refused until a human fixes the file."""
+    global _hubs_ok
+    try:
+        with open(HUBS_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        if (not isinstance(data, dict)
+                or data.get("version") != 1
+                or not isinstance(data.get("hubs"), list)
+                or not all(isinstance(h, dict) for h in data["hubs"])):
+            raise ValueError("unexpected pineports-hubs.json layout")
+        _hubs_ok = True
+        return data
+    except FileNotFoundError:
+        _hubs_ok = True
+        return {"version": 1, "hubs": []}
+    except (OSError, ValueError):
+        _hubs_ok = False
+        print(f"warning: {HUBS_FILE} is unreadable; hub pairing is disabled "
+              "until the file is fixed or removed", file=sys.stderr)
+        return {"version": 1, "hubs": []}
+
+
+def save_hubs(data):
+    """Atomic, owner-only write; refused once the store is flagged broken."""
+    with _hubs_lock:
+        if not _hubs_ok:
+            raise RuntimeError(
+                f"{HUBS_FILE} is unreadable; refusing to overwrite it")
+        _atomic_write(HUBS_FILE,
+                      json.dumps(data, indent=1).encode("utf-8"), mode=0o600)
+
+
+def add_hub(name, hub_id=None):
+    """-> (hub_id, key). Creates a hub identity; only the SHA-256 of the key
+    is ever stored. Pairing passes the hub's own 12-hex id so the member's
+    record matches the identity the hub announced; pairing the same hub again
+    replaces its old record, so the old key stops working. Raises if the hubs
+    file is broken, so a garbled file is never silently overwritten."""
+    if hub_id is not None and not re.fullmatch(r"[0-9a-f]{12}", hub_id):
+        raise ValueError("hub_id must be 12 hex characters")
+    hub_id = hub_id or secrets.token_hex(6)  # 12 hex characters
+    key = secrets.token_hex(32)            # 32-byte hub key
+    with _hubs_lock:
+        data = read_hubs()
+        data["hubs"] = [h for h in data["hubs"] if h.get("hub_id") != hub_id]
+        data["hubs"].append({
+            "hub_id": hub_id,
+            "name": name[:40],
+            "key_sha256": hashlib.sha256(key.encode("ascii")).hexdigest(),
+            "allow_kill": False,
+            "added": _utcnow(),
+            "last_seen": None,
+        })
+        save_hubs(data)
+    return hub_id, key
+
+
+def list_hubs():
+    """The hubs that can read this PC, without their key hashes."""
+    with _hubs_lock:
+        return [{"hub_id": h.get("hub_id"), "name": h.get("name"),
+                 "added": h.get("added"),
+                 "last_seen": _hub_seen.get(h.get("hub_id"), h.get("last_seen")),
+                 "allow_kill": h.get("allow_kill") is True}
+                for h in read_hubs()["hubs"]]
+
+
+def remove_hub(hub_id):
+    """Drop a hub's key at once -> False when no such hub is paired."""
+    with _hubs_lock:
+        data = read_hubs()
+        kept = [h for h in data["hubs"] if h.get("hub_id") != hub_id]
+        if len(kept) == len(data["hubs"]):
+            return False
+        data["hubs"] = kept
+        save_hubs(data)
+        _hub_seen.pop(hub_id, None)
+        _hub_call_times.pop(hub_id, None)
+        return True
+
+
+def allow_hub_kill(hub_id, allow):
+    """Let a hub stop services here, or not -> False when no such hub is
+    paired. Every kill reads the file, so this applies to the next one."""
+    with _hubs_lock:
+        data = read_hubs()
+        for h in data["hubs"]:
+            if h.get("hub_id") == hub_id:
+                h["allow_kill"] = allow
+                save_hubs(data)
+                return True
+    return False
+
+
+def hub_may_kill(hub_id):
+    with _hubs_lock:
+        return any(h.get("hub_id") == hub_id and h.get("allow_kill") is True
+                   for h in read_hubs()["hubs"])
+
+
+HUB_LOG_KEEP = 200
+_hub_log_lock = threading.Lock()
+
+
+def log_hub_kill(hub, port, pid, result):
+    """Remember what a hub asked this PC to stop, newest last."""
+    with _hub_log_lock:
+        try:
+            try:
+                with open(HUB_LOG_FILE, encoding="utf-8") as f:
+                    kills = json.load(f)["kills"]
+                if not isinstance(kills, list):
+                    raise ValueError("unexpected pineports-hub-log.json layout")
+            except FileNotFoundError:
+                kills = []
+            except (ValueError, KeyError, TypeError):
+                print(f"warning: {HUB_LOG_FILE} was unreadable; starting a new log",
+                      file=sys.stderr)
+                kills = []
+            kills.append({"time": _utcnow(), "hub_id": hub.get("hub_id"),
+                          "hub": hub.get("name"), "port": int(port),
+                          "pid": int(pid), "result": result})
+            _atomic_write(HUB_LOG_FILE, json.dumps(
+                {"version": 1, "kills": kills[-HUB_LOG_KEEP:]},
+                indent=1).encode("utf-8"), mode=0o600)
+        except OSError as ex:   # the kill already happened: still report it
+            print(f"warning: could not log a remote kill: {ex}", file=sys.stderr)
+
+
+def kill_target(req):
+    """-> (port, pid) as digit strings from a kill request, or None."""
+    port, pid = str(req.get("port")), str(req.get("pid"))
+    if re.fullmatch(r"[0-9]{1,5}", port) and re.fullmatch(r"[0-9]{1,10}", pid):
+        return port, pid
+    return None
+
+
+def check_hub_auth(handler):
+    """-> hub record dict, None (no hub header), or the HTTP status to refuse
+    with: 403 for a bad key, 429 while locked out or over the rate limit (the
+    key may be fine, so the hub must not report it as refused). Never touches
+    the PIN session store."""
+    global _hub_key_fails, _hub_locked_until, _hub_last_flush
+    header = handler.headers.get("Authorization", "")
+    if not header.startswith("PinePort-Hub "):
+        return None
+    parts = header[len("PinePort-Hub "):].strip().split(":", 1)
+    if len(parts) != 2 or not all(p.isascii() for p in parts):
+        return 403                 # compare_digest() rejects non-ASCII text
+    hub_id, key = parts
+    with _hubs_lock:
+        if time.time() < _hub_locked_until:
+            return 429
+        digest = hashlib.sha256(key.encode("ascii")).hexdigest()
+        data = read_hubs()
+        record = None
+        for h in data["hubs"]:
+            stored = str(h.get("hub_id", ""))
+            if stored and secrets.compare_digest(stored, hub_id):
+                record = h
+                break
+        if record is None or not isinstance(record.get("key_sha256"), str) or \
+                not secrets.compare_digest(record["key_sha256"], digest):
+            _hub_key_fails += 1
+            if _hub_key_fails >= HUB_KEY_MAX_FAILS:
+                _hub_key_fails = 0
+                _hub_locked_until = time.time() + HUB_KEY_LOCKOUT
+            return 403
+        _hub_key_fails = 0
+        now = time.time()
+        recent = [t for t in _hub_call_times.get(hub_id, []) if now - t < 1.0]
+        if len(recent) >= HUB_RATE_LIMIT:
+            return 429
+        recent.append(now)
+        _hub_call_times[hub_id] = recent
+        _hub_seen[hub_id] = _utcnow()
+        if _hubs_ok and now - _hub_last_flush >= 60:
+            for h in data["hubs"]:
+                h["last_seen"] = _hub_seen.get(h.get("hub_id"), h.get("last_seen"))
+            try:
+                _atomic_write(HUBS_FILE,
+                              json.dumps(data, indent=1).encode("utf-8"),
+                              mode=0o600)
+                _hub_last_flush = now
+            except OSError:
+                pass  # last_seen is best effort; the key still authenticates
+        return dict(record)
+
+
+# ---------- pairing (phase 2) ----------
+# A member opens a 10-minute window and shows a short code. The hub proves it
+# knows the code with HMAC-SHA256(code, own_ca_fingerprint + hub_id), so the
+# code never crosses the wire and a middle machine (different CA) cannot pair.
+
+PAIR_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # base32, no 0 1 I O
+PAIR_WINDOW = 600        # seconds a pairing window stays open
+PAIR_MAX_TRIES = 3       # wrong proofs before the window closes
+_pair_lock = threading.Lock()
+PAIRING = {"code": None, "expires": 0.0, "tries": 0}
+
+
+class PairingError(ValueError):
+    pass
+
+
+def ca_fingerprint(pem_bytes):
+    """SHA-256 hex of the CA certificate's DER bytes. Shared by both sides."""
+    require_cryptography()
+    cert = x509.load_pem_x509_certificate(pem_bytes)
+    return hashlib.sha256(
+        cert.public_bytes(serialization.Encoding.DER)).hexdigest()
+
+
+def pair_start():
+    """Open (or replace) the pairing window ->
+    {code: XXXX-XXXX-XXXX, expires_at, expires_in, ca_fingerprint}."""
+    try:
+        with open(CA_CERT_FILE, "rb") as f:
+            fingerprint = ca_fingerprint(f.read())
+    except OSError as ex:
+        raise RuntimeError(f"CA certificate not found: {ex}") from ex
+    code = "".join(secrets.choice(PAIR_ALPHABET) for _ in range(12))
+    expires = time.time() + PAIR_WINDOW
+    with _pair_lock:
+        PAIRING["code"] = code
+        PAIRING["expires"] = expires
+        PAIRING["tries"] = 0
+    grouped = "-".join(code[i:i + 4] for i in (0, 4, 8))
+    # expires_in: the page counts down without trusting the phone's clock
+    return {"code": grouped, "expires_at": expires, "expires_in": PAIR_WINDOW,
+            "ca_fingerprint": fingerprint}
+
+
+def pairing_state():
+    """-> {open, expires_at} of this PC's pairing window, never the code."""
+    with _pair_lock:
+        is_open = bool(PAIRING["code"]) and time.time() < PAIRING["expires"]
+        return {"open": is_open,
+                "expires_at": PAIRING["expires"] if is_open else None}
+
+
+def pair_cancel():
+    """Close the pairing window."""
+    with _pair_lock:
+        PAIRING["code"] = None
+        PAIRING["expires"] = 0.0
+        PAIRING["tries"] = 0
+
+
+def pair_finish(hub_id, hub_name, proof):
+    """Validate the hub's proof and hand the key out exactly once.
+    Raises PairingError('not pairing' | 'invalid request' | 'wrong code')."""
+    with _pair_lock:
+        if not PAIRING["code"] or time.time() >= PAIRING["expires"]:
+            PAIRING["code"] = None
+            raise PairingError("not pairing")
+        if not (isinstance(hub_id, str)
+                and re.fullmatch(r"[0-9a-f]{12}", hub_id)):
+            raise PairingError("invalid request")
+        if not (isinstance(hub_name, str) and hub_name
+                and len(hub_name) <= 40 and hub_name.isprintable()):
+            raise PairingError("invalid request")
+        if not isinstance(proof, str):
+            raise PairingError("invalid request")
+        try:
+            with open(CA_CERT_FILE, "rb") as f:
+                fingerprint = ca_fingerprint(f.read())
+        except OSError as ex:
+            raise RuntimeError(f"CA certificate not found: {ex}") from ex
+        expected = hmac.new(PAIRING["code"].encode("ascii"),
+                            (fingerprint + hub_id).encode("ascii"),
+                            "sha256").hexdigest()
+        if not hmac.compare_digest(expected.encode(), proof.encode("utf-8", "replace")):
+            PAIRING["tries"] += 1
+            if PAIRING["tries"] >= PAIR_MAX_TRIES:
+                PAIRING["code"] = None
+            raise PairingError("wrong code")
+        _stored_id, key = add_hub(hub_name[:40], hub_id=hub_id)
+        PAIRING["code"] = None  # closes the window: the key is given out once
+        return {"key": key, "host": HOST, "version": VERSION}
+
+
+# ---------- fleet file (hub side, phase 2) ----------
+_fleet_lock = threading.RLock()  # own_hub_id() saves while holding it
+_fleet_ok = True          # False while the file is unreadable: never overwrite it
+
+
+def read_fleet():
+    """-> {"version": 1, "hub_id": ..., "members": [...]}. Same safety rules
+    as the hubs file: a broken or unknown-version file reads as empty but
+    flags the store broken so saves are refused until a human fixes it."""
+    global _fleet_ok
+    try:
+        with open(FLEET_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        hub_id = data.get("hub_id") if isinstance(data, dict) else None
+        if (not isinstance(data, dict)
+                or data.get("version") != 1
+                or not isinstance(data.get("members"), list)
+                or not all(isinstance(m, dict) for m in data["members"])
+                or not (hub_id is None
+                        or (isinstance(hub_id, str)
+                            and re.fullmatch(r"[0-9a-f]{12}", hub_id)))):
+            raise ValueError("unexpected pineports-fleet.json layout")
+        _fleet_ok = True
+        return data
+    except FileNotFoundError:
+        _fleet_ok = True
+        return {"version": 1, "hub_id": None, "members": []}
+    except (OSError, ValueError):
+        if _fleet_ok:   # once: every open page polls this
+            print(f"warning: {FLEET_FILE} is unreadable; the fleet is disabled "
+                  "until the file is fixed or removed", file=sys.stderr)
+        _fleet_ok = False
+        return {"version": 1, "hub_id": None, "members": []}
+
+
+def save_fleet(data):
+    """Atomic, owner-only write; refused once the store is flagged broken."""
+    with _fleet_lock:
+        if not _fleet_ok:
+            raise RuntimeError(
+                f"{FLEET_FILE} is unreadable; refusing to overwrite it")
+        _atomic_write(FLEET_FILE,
+                      json.dumps(data, indent=1).encode("utf-8"), mode=0o600)
+
+
+def own_hub_id():
+    """This hub's own 12-hex id, made once and kept in the fleet file."""
+    with _fleet_lock:
+        data = read_fleet()
+        if data.get("hub_id"):
+            return data["hub_id"]
+        data["hub_id"] = secrets.token_hex(6)
+        save_fleet(data)
+        return data["hub_id"]
+
+
+def parse_member_address(text):
+    """-> (host, port). Accepts host, host:port and [v6]:port (default port
+    6310); refuses schemes, paths, spaces and unbracketed IPv6 (ambiguous
+    when a port may follow)."""
+    if not isinstance(text, str):
+        raise ValueError("invalid address")
+    text = text.strip()
+    if not text or len(text) > 259:
+        raise ValueError("invalid address")
+    host, sep, port_text = text.rpartition(":")
+    if sep:
+        if not port_text.isdigit() or not 1 <= int(port_text) <= 65535:
+            raise ValueError("invalid address")
+        port = int(port_text)
+        if host.startswith("[") and host.endswith("]"):
+            host = host[1:-1]
+            ipaddress.IPv6Address(host)  # a ValueError too
+            return host, port
+        elif ":" in host:            # unbracketed IPv6 with a port
+            raise ValueError("invalid address")
+    else:
+        host, port = text, WEB_PORT
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,253}", host):
+        raise ValueError("invalid address")
+    return host, port
+
+
+def format_member_address(host, port):
+    """The inverse of parse_member_address: IPv6 hosts get their brackets."""
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+
+
+def fleet_add(address, code):
+    """Pair this hub with a member PC. Fetches its CA over an unverified
+    first connection, pins it, proves the code with an HMAC, and stores the
+    member. Raises ValueError('invalid address' | 'unreachable' |
+    'not pairing' | 'wrong code' | 'already added'), or RuntimeError when the
+    fleet file is broken."""
+    require_cryptography()
+    host, port = parse_member_address(address)
+    if not isinstance(code, str):
+        raise ValueError("wrong code")
+    clean = re.sub(r"[\s-]", "", code).upper()
+    if not clean.isascii():
+        raise ValueError("wrong code")
+    hub_id = own_hub_id()
+    # First contact only: we cannot validate a certificate we haven't
+    # fetched yet, so this one connection is deliberately unverified.
+    context = ssl._create_unverified_context()
+    try:
+        conn = http.client.HTTPSConnection(host, port, context=context,
+                                           timeout=5)
+        try:
+            # Take the certificate now: http.client drops the socket as soon
+            # as it has the reply of a server that closes the connection.
+            conn.connect()
+            presented = conn.sock.getpeercert(binary_form=True)
+            conn.request("GET", "/ca.crt")
+            reply = conn.getresponse()
+            if reply.status != 200:
+                raise ValueError("unreachable")
+            ca_pem = reply.read(64 * 1024)
+        finally:
+            conn.close()
+    except (OSError, HTTPException, ValueError) as ex:
+        raise ValueError("unreachable") from ex
+    try:
+        ca_cert = x509.load_pem_x509_certificate(ca_pem)
+        server_cert = x509.load_der_x509_certificate(presented)
+        # The certificate we just talked to must be issued by the CA the
+        # member handed us; anything else is a middle machine.
+        server_cert.verify_directly_issued_by(ca_cert)
+        fingerprint = ca_fingerprint(ca_pem)
+        # From here on only the holder of this CA may answer. The key comes
+        # back on the next connection, so it must not be an unverified one.
+        pinned = member_context(ca_pem.decode("ascii"))
+    except (ValueError, TypeError, ssl.SSLError, InvalidSignature,
+            UnsupportedAlgorithm) as ex:
+        raise ValueError("unreachable") from ex
+    # One entry per member CA: pairing the same PC twice is refused.
+    for member in read_fleet()["members"]:
+        try:
+            known = ca_fingerprint(member["ca_pem"].encode())
+        except (KeyError, AttributeError, ValueError):
+            continue
+        if known == fingerprint:
+            raise ValueError("already added")
+    proof = hmac.new(clean.encode("ascii"),
+                     (fingerprint + hub_id).encode("ascii"),
+                     "sha256").hexdigest()
+    body = json.dumps({"hub_id": hub_id, "hub_name": HOST[:40],
+                       "proof": proof}).encode()
+    try:
+        conn = http.client.HTTPSConnection(host, port, context=pinned,
+                                           timeout=5)
+        try:
+            conn.request("POST", "/api/pair", body=body,
+                         headers={"Content-Type": "application/json"})
+            reply = conn.getresponse()
+            payload = reply.read(64 * 1024)
+            status = reply.status
+        finally:
+            conn.close()
+    except (OSError, HTTPException) as ex:
+        raise ValueError("unreachable") from ex
+    if status != 200:
+        try:
+            message = json.loads(payload).get("error", "")
+        except (ValueError, AttributeError):
+            message = ""
+        if message in ("not pairing", "wrong code"):
+            raise ValueError(message)
+        raise ValueError("unreachable")
+    try:
+        result = json.loads(payload)
+        key = result["key"]
+        if not (isinstance(key, str) and re.fullmatch(r"[0-9a-f]{64}", key)):
+            raise ValueError("bad key in pairing reply")
+    except (ValueError, KeyError, TypeError) as ex:
+        raise ValueError("unreachable") from ex
+    member = {
+        "id": secrets.token_hex(6),
+        "name": str(result.get("host") or host)[:40],
+        "address": format_member_address(host, port),
+        "ca_pem": ca_pem.decode("ascii"),
+        "key": key,
+        "added": _utcnow(),
+    }
+    with _fleet_lock:   # re-read: the network calls above ran unlocked
+        data = read_fleet()
+        data["members"].append(member)
+        save_fleet(data)
+    return member
+
+
+# ---------- reading members (hub side) ----------
+# The hub reads a member only when a browser asks, and every browser shares
+# one short-lived copy per member and path. Replies come from another machine:
+# they are size-capped, checked for shape, and never trusted to be JSON.
+
+MEMBER_TIMEOUT = 3           # seconds, so one slow PC never stalls the page
+MEMBER_ADDON_TIMEOUT = 15    # add-ons run a command there (docker stats: ~2 s)
+MEMBER_KILL_TIMEOUT = 30     # docker lookups plus docker stop can take over 20 s
+MEMBER_MAX_REPLY = 2 * 1024 * 1024
+MEMBER_CACHE = 4             # seconds one read is shared between browsers
+# A member that removed this hub counts every call as a bad key, and 20 of
+# those lock out its other hubs too. So ask again only once a minute.
+MEMBER_REFUSED_CACHE = 60
+MEMBER_ID = r"[0-9a-f]{12}"
+_member_cache = {}           # (member id, path) -> {lock, until, result, error}
+_member_cache_lock = threading.Lock()
+_member_seen = {}            # member id -> time of the last good read
+_local_card_lock = threading.Lock()
+_local_card = {"until": 0.0, "card": None}
+
+
+class MemberError(Exception):
+    """kind: offline | cert_changed | key_refused | kill_off | bad_reply.
+    unsure: the request went out but its answer was lost or unreadable, so the
+    member may have acted on it."""
+
+    def __init__(self, kind, unsure=False):
+        super().__init__(kind)
+        self.kind = kind
+        self.unsure = unsure
+
+
+def fleet_members():
+    """Members from the fleet file, skipping entries too damaged to use."""
+    return [m for m in read_fleet()["members"]
+            if all(isinstance(m.get(k), str)
+                   for k in ("id", "name", "address", "ca_pem", "key"))
+            and re.fullmatch(MEMBER_ID, m["id"])
+            and re.fullmatch(r"[0-9a-f]{64}", m["key"])]
+
+
+def find_member(member_id):
+    return next((m for m in fleet_members() if m["id"] == member_id), None)
+
+
+@functools.lru_cache(maxsize=64)
+def member_context(ca_pem):
+    """TLS that accepts only certificates issued by this member's pinned CA.
+    Hostnames are not checked: the address may be a Tailscale IP that the
+    certificate does not list, and the pinned CA is the identity."""
+    context = ssl.create_default_context(cadata=ca_pem)
+    context.check_hostname = False
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
+def _finite(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("number out of range")
+    return value
+
+
+def _not_json(text):
+    raise ValueError(f"{text} is not JSON")
+
+
+def member_request(member, method, path, body=None, timeout=MEMBER_TIMEOUT):
+    """-> (status, data) from a member, or MemberError. The key is sent only
+    after the TLS handshake has proved the member still holds its pinned CA."""
+    headers = {"Authorization": f"PinePort-Hub {own_hub_id()}:{member['key']}"}
+    if method == "POST":
+        body = json.dumps(body or {}).encode()
+        headers["Content-Type"] = "application/json"
+    sent = False
+    try:
+        host, port = parse_member_address(member["address"])
+        # Only the answer may take longer than usual, never the connection.
+        conn = http.client.HTTPSConnection(
+            host, port, context=member_context(member["ca_pem"]),
+            timeout=min(timeout, MEMBER_TIMEOUT))
+        deadline = time.monotonic() + timeout
+        try:
+            conn.connect()
+            conn.sock.settimeout(timeout)
+            sent = True
+            conn.request(method, path, body=body, headers=headers)
+            reply = conn.getresponse()
+            raw = bytearray()
+            while chunk := reply.read1(65536):
+                raw += chunk
+                if len(raw) > MEMBER_MAX_REPLY:
+                    raise MemberError("bad_reply", unsure=True)
+                if time.monotonic() > deadline:
+                    raise MemberError("offline", unsure=True)
+        finally:
+            conn.close()
+    except ssl.SSLCertVerificationError as ex:
+        raise MemberError("cert_changed") from ex
+    except (OSError, HTTPException, ValueError) as ex:
+        raise MemberError("offline", unsure=sent) from ex
+    try:
+        # NaN and Infinity would pass through json.dumps() and then break
+        # JSON.parse() for the whole page.
+        data = json.loads(raw, parse_constant=_not_json, parse_float=_finite)
+    except (ValueError, RecursionError):
+        data = None
+    if reply.status == 403:
+        # The key works when the member says only kills are off.
+        off = isinstance(data, dict) and data.get("kind") == "kill_off"
+        raise MemberError("kill_off" if off else "key_refused")
+    if not isinstance(data, dict):
+        raise MemberError("bad_reply", unsure=True)
+    return reply.status, data
+
+
+def member_read(member, path, timeout=MEMBER_TIMEOUT):
+    """GET through the shared cache; errors are remembered as well."""
+    with _member_cache_lock:
+        entry = _member_cache.setdefault(
+            (member["id"], path),
+            {"lock": threading.Lock(), "until": 0.0, "result": None, "error": None})
+    # Whoever comes second waits for the first one's answer.
+    if not entry["lock"].acquire(timeout=timeout + 0.5):
+        raise MemberError("offline")
+    try:
+        if time.monotonic() >= entry["until"]:
+            keep = MEMBER_CACHE
+            entry["result"] = entry["error"] = None
+            try:
+                entry["result"] = member_request(member, "GET", path,
+                                                 timeout=timeout)
+                _member_seen[member["id"]] = _utcnow()
+            except MemberError as ex:
+                entry["error"] = ex.kind
+                if ex.kind == "key_refused":
+                    keep = MEMBER_REFUSED_CACHE
+            entry["until"] = time.monotonic() + keep
+        if entry["error"]:
+            raise MemberError(entry["error"])
+        return entry["result"]
+    finally:
+        entry["lock"].release()
+
+
+def member_services(member):
+    """A member's /api/services, cut down to the fields a hub uses."""
+    status, data = member_read(member, "/api/services")
+    services, stats, hub = (data.get(k) for k in ("services", "stats", "hub"))
+    if (status != 200 or not isinstance(services, list)
+            or not all(isinstance(s, dict) for s in services)
+            or not isinstance(stats, dict) or not isinstance(hub, dict)):
+        raise MemberError("bad_reply")
+    addons = hub.get("addons")
+    return {
+        "services": services, "total": data.get("total"), "stats": stats,
+        "hub": {
+            "allow_kill": hub.get("allow_kill") is True,
+            "version": str(hub.get("version") or "")[:20],
+            "addons": [a for a in addons if isinstance(a, str)
+                       and re.fullmatch(r"[A-Za-z0-9_-]{1,40}", a)]
+            if isinstance(addons, list) else []}}
+
+
+def member_addon(member, name):
+    """-> (status, data) of a cached add-on; None if the member lacks it."""
+    if name not in member_services(member)["hub"]["addons"]:
+        return None
+    return member_read(member, f"/api/addon/{name}", MEMBER_ADDON_TIMEOUT)
+
+
+def _forget_reads(member_id):
+    """Drop a member's cached reads; one still under way is not shared."""
+    with _member_cache_lock:
+        for key in [k for k in _member_cache if k[0] == member_id]:
+            del _member_cache[key]
+
+
+def member_kill(member, port, pid):
+    """Ask a member to stop a service -> (HTTP status, reply for the page)."""
+    name = member["name"]
+    try:
+        status, data = member_request(member, "POST", "/api/kill",
+                                      {"port": port, "pid": pid},
+                                      timeout=MEMBER_KILL_TIMEOUT)
+        if status == 200 and not isinstance(data.get("result"), str):
+            raise MemberError("bad_reply", unsure=True)
+    except MemberError as ex:
+        if ex.kind != "key_refused":   # that one is cached to spare the member
+            _forget_reads(member["id"])
+        if ex.unsure:
+            return 504, {"kind": "unsure", "error":
+                         f"no clear answer from {name}; the service may have been stopped"}
+        return 403 if ex.kind == "kill_off" else 502, {
+            "kind": ex.kind, "error": {
+                "kill_off": f"remote kill is off on {name}",
+                "key_refused": f"{name} refused this hub's key; remove it and pair again",
+                "cert_changed": f"{name}'s certificate changed; remove it and pair again",
+            }.get(ex.kind, f"can't reach {name}; nothing was stopped")}
+    _forget_reads(member["id"])
+    if status == 200:
+        return 200, {"result": data["result"][:500]}
+    if status == 429:
+        return 503, {"kind": "busy", "error":
+                     f"{name} is not taking hub requests right now; "
+                     "nothing was stopped, try again in a few minutes"}
+    return 502, {"kind": "failed", "error":
+                 f"{name}: {str(data.get('error') or 'the kill failed')[:500]}"}
+
+
+def _count_new(services):
+    return sum(1 for s in services if s.get("new"))
+
+
+def _member_card(member, wait):
+    try:                 # where the page points a member's port links
+        host = format_member_address(*parse_member_address(member["address"]))
+        host = host.rpartition(":")[0]
+    except ValueError:
+        host = None
+    card = {"id": member["id"], "name": member["name"], "local": False,
+            "host": host,
+            "status": "online", "version": None, "stats": None,
+            "new_ports": 0, "addons": [], "allow_kill": False}
+    try:
+        data = wait()
+        card.update(data["hub"], stats=data["stats"],
+                    new_ports=_count_new(data["services"]))
+    except MemberError as ex:
+        card["status"] = "error" if ex.kind == "bad_reply" else ex.kind
+    except FutureTimeout:    # e.g. a name lookup, which has no timeout
+        card["status"] = "offline"
+    card["last_seen"] = _member_seen.get(member["id"])
+    return card
+
+
+def _own_card():
+    with _local_card_lock:
+        if time.monotonic() >= _local_card["until"]:
+            _local_card["card"] = {
+                "id": "local", "name": HOST, "local": True, "status": "online",
+                "last_seen": _utcnow(), "version": VERSION,
+                "stats": shared_stats(), "new_ports": _count_new(gather()),
+                "addons": sorted(ADDONS), "allow_kill": True}
+            _local_card["until"] = time.monotonic() + MEMBER_CACHE
+        return _local_card["card"]
+
+
+def fleet_snapshot():
+    """One card per PC, this one first, then members by name. Empty while no
+    member is paired, so a single PC does no extra work."""
+    members = sorted(fleet_members(), key=lambda m: m["name"].casefold())
+    if not members:
+        return []
+    pool = ThreadPoolExecutor(max_workers=max(8, len(members)))
+    try:
+        deadline = time.monotonic() + MEMBER_TIMEOUT + 0.5
+        reads = [pool.submit(member_services, m) for m in members]
+        cards = [_own_card()]
+        for member, read in zip(members, reads):
+            cards.append(_member_card(member, lambda: read.result(
+                timeout=max(0, deadline - time.monotonic()))))
+        return cards
+    finally:
+        pool.shutdown(wait=False)
+
+
+def fleet_remove(member_id):
+    """Forget a member and ask it to drop our key -> None if unknown, else
+    whether the member confirmed. The local removal never depends on it."""
+    with _fleet_lock:
+        member = find_member(member_id)
+        if member is None:
+            return None
+        data = read_fleet()
+        data["members"] = [m for m in data["members"] if m.get("id") != member_id]
+        save_fleet(data)
+    _forget_reads(member_id)
+    _member_seen.pop(member_id, None)
+    try:
+        return member_request(member, "POST", "/api/hubs/forget")[0] == 200
+    except MemberError:
+        return False
+
+
+def fleet_rename(member_id, name):
+    """Set this hub's nickname for a member -> False if unknown."""
+    name = name.strip() if isinstance(name, str) else ""
+    if not name or len(name) > 40 or not name.isprintable():
+        raise ValueError("a name needs 1 to 40 printable characters")
+    with _fleet_lock:
+        data = read_fleet()
+        for member in data["members"]:
+            if member.get("id") == member_id:
+                member["name"] = name
+                save_fleet(data)
+                return True
     return False
 
 
@@ -3181,14 +3989,44 @@ border-radius:4px;padding:.45rem .55rem;font:inherit;letter-spacing:.18em}
 #spanel #button-controls .stepper button{font:1rem system-ui;min-width:2rem;padding:0}
 #smsg{min-height:1.1rem;margin-top:.65rem;color:var(--accent);font-size:.75rem}
 #smsg.err{color:var(--kill)}
-@media (max-width:600px){#spanel form{grid-template-columns:1fr 1fr}#spanel form label:first-child{grid-column:1/-1}
+@media (max-width:600px){#spanel form{grid-template-columns:1fr 1fr}#spanel form label:first-child,#spanel #pc-form label{grid-column:1/-1}
 #spanel .srow{align-items:flex-start}}
+/* My PCs: one card per paired PC. The cards are buttons, so undo what skins do to buttons */
+#fleet{margin:0 0 1.2rem}
+#fleet h2{font-size:.95rem;color:var(--accent);margin:0 0 .4rem}
+#pcs{display:flex;gap:.5rem;overflow-x:auto;overscroll-behavior-x:contain;padding-bottom:.3rem}
+html body #pcs .pc{flex:0 0 150px;box-sizing:border-box;display:flex;flex-direction:column;gap:.3rem;min-width:0;
+padding:.55rem .6rem;text-align:left;font-size:.75rem;line-height:1.35;font-weight:normal;letter-spacing:normal;text-transform:none;
+background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;clip-path:none}
+#pcs .pc:hover{background:var(--barbg);color:var(--fg)}
+#pcs .pc[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+#pcs .pc:focus-visible{outline:2px solid var(--accent);outline-offset:-4px}
+html[data-fx=tet] #pcs .pc{font-size:.5rem}html[data-fx=tet] .pc-name{font-size:1em}   /* its pixel font is twice as wide */
+#pcs .off{color:var(--dim)}
+.pc-name{display:flex;align-items:center;gap:.4rem;min-width:0;font-size:1.1em}
+.pc-name>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pc-dot{flex:none;width:.55rem;height:.55rem;border-radius:50%;background:var(--dim)}
+.pc-dot.online{background:var(--accent)}.pc-dot.bad{background:var(--kill)}
+.pc-stat{display:grid;grid-template-columns:4ch minmax(0,1fr) 4ch;align-items:center;gap:.35rem}
+.pc-stat .meter{width:auto;margin:0}.pc-stat>:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.pc-new{align-self:flex-start;background:var(--warnbg);color:var(--warn);border-radius:4px;padding:0 .4rem}
+#spanel .hint{color:var(--dim);font-size:.75rem;margin:.5rem 0 0;overflow-wrap:break-word}
+#spanel .hint:empty{display:none}#spanel .hint.err{color:var(--kill)}
+#spanel #pc-form{grid-template-columns:repeat(2,minmax(0,1fr))}
+#spanel #pc-form input{letter-spacing:normal}#pc-code:not(:placeholder-shown){text-transform:uppercase}
+#pair-code{display:block;margin:.6rem 0 .2rem;font:700 1.5rem/1.3 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.05em;color:var(--fg);white-space:nowrap}
+#pair-open .srow{font-size:.8rem}
+.peers{list-style:none;margin:0;padding:0;font-size:.8rem}
+.peers li{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;padding:.35rem 0}
+.peers li>span{flex:1 1 7rem;min-width:min-content;max-width:100%;overflow-wrap:break-word}.peers small{display:block;color:var(--dim)}
+#hub-list li>span{flex-basis:100%}
+#hub-list [aria-checked=true]{color:var(--kill);border-color:var(--kill)}
 #addons-top{margin:0 0 1.2rem}#addons-top:empty{display:none}
 #version{margin:1.6rem 0 .5rem;text-align:center;color:var(--dim);font-size:.75rem}
  .card[hidden],#service-panel[hidden]{display:none!important}
  .fold::before{content:attr(data-f) " ";font-size:.75em}
  __FX__
- #svc-fold{padding:0;background:none;border:0;color:inherit;font:inherit}
+ #svc-fold{padding:0;text-align:left;background:none;border:0;color:inherit;font:inherit}
  #t .service-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.25rem}
  #t .service-actions button{max-width:100%}
  #service-panel button[data-service-action]{background:var(--barbg);color:var(--accent);border:1px solid var(--accent);
@@ -3303,7 +4141,23 @@ __TOKYO_SCENE__
 <label><input type=checkbox id=show-kill checked><span id=kill-label>Kill</span></label>
 </div>
 <p>Saved separately for mobile and desktop.</p>
-</section><div id=smsg role=status aria-live=polite></div></div>
+</section><div id=smsg role=status aria-live=polite></div>
+<section><h2>Add a PC</h2><form id=pc-form>
+<label>Address<input id=pc-address required maxlength=259 placeholder="office-pc:6310" autocomplete=off autocapitalize=off autocorrect=off spellcheck=false></label>
+<label>Code<input id=pc-code required maxlength=20 placeholder="ABCD-EFGH-JKLM" autocomplete=off autocapitalize=characters autocorrect=off spellcheck=false></label>
+<button type=submit>add PC</button></form>
+<p class=hint>To get a code, open Settings on the other PC and tap “Let a hub see this PC”.</p>
+<p class=hint id=pc-msg role=status></p></section>
+<section id=pcs-setting hidden><h2>PCs on this hub</h2><ul class=peers id=pc-list></ul></section>
+<section><h2>Let a hub see this PC</h2>
+<button type=button id=pair-start>show a code</button>
+<div id=pair-open hidden><output id=pair-code></output>
+<div class=srow><span id=pair-left></span><button type=button id=pair-cancel>cancel</button></div></div>
+<p class=hint>The hub can read this PC’s services and stats. It can’t stop anything unless you turn on Allow kill for it.</p>
+<p class=hint id=hub-msg role=status></p></section>
+<section id=hubs-setting hidden><h2>Hubs that can see this PC</h2><ul class=peers id=hub-list></ul></section>
+</div>
+<section id=fleet hidden><h2>My PCs</h2><div id=pcs></div></section>
 <div id=stats></div>
 <div id=update hidden><button id=update-button type=button hidden></button><span id=update-status role=status></span></div>
 <div id=addons-top></div>
@@ -3416,7 +4270,7 @@ function applyTheme(t){theme=t;
  document.querySelectorAll('#tpanel button').forEach(el=>el.classList.toggle('sel',el.dataset.t===t));
  document.querySelector('#tchip .sw').style.background=swatch(t);
  document.querySelector('#tchip .tn').textContent=themeLabel(t);}
-function rate(b){return b>=1048576?(b/1048576).toFixed(1)+'MB/s':b>=1024?Math.round(b/1024)+'KB/s':b+'B/s'}
+function rate(b){return b==null?'–':b>=1048576?(b/1048576).toFixed(1)+'MB/s':b>=1024?Math.round(b/1024)+'KB/s':b+'B/s'}
 function meter(pct){const cls=pct>90?'crit':pct>75?'warn':'';
  return `<span class="meter ${cls}"><i style="width:${Math.min(pct,100)}%"></i></span>`}
  let cells={};  /* last {text, html} per pid+column, so the flap skin flips only what changed */
@@ -3445,7 +4299,8 @@ function renderButtonSettings(){
  const {height,show_hide=true,show_kill=true}=settings;
  servicePanel.classList.toggle('no-hide',!show_hide);
  servicePanel.classList.toggle('no-kill',!show_kill);
- servicePanel.classList.toggle('actions-hidden',!show_hide&&!show_kill);
+ // Hiding is a preference of this PC's own list, so another PC has kill at most.
+ servicePanel.classList.toggle('actions-hidden',!(show_hide&&selectedPc==='local')&&!(show_kill&&mayKill));
  servicePanel.classList.toggle('sized-actions',height!=null);
  servicePanel.style.setProperty('--action-height',height==null?'':height+'px');
  if(spanel.hidden)return;
@@ -3473,25 +4328,150 @@ showHide.onchange=()=>editButtons({show_hide:showHide.checked});
 showKill.onchange=()=>editButtons({show_kill:showKill.checked});
 mobile.addEventListener('change',renderButtonSettings);
 matchMedia('(max-width:600px)').addEventListener('change',renderButtonSettings);
-let pendingRefresh;
+/* My PCs. The hub (this PinePort) reads the paired PCs; this page only ever talks to the hub.
+   Everything in a card or a member's reply was written by another machine. */
+const PC_TROUBLE={offline:'Offline',key_refused:'Key refused. Remove it and pair again.',
+ cert_changed:'Certificate changed. Remove it and pair again.',error:'Sent a reply this PC can’t read.'};
+function pcTrouble(kind){return Object.hasOwn(PC_TROUBLE,kind)?PC_TROUBLE[kind]:PC_TROUBLE.error}
+function ago(then,now){
+ const s=(Date.parse(now)-Date.parse(then))/1000;
+ if(!Number.isFinite(s))return '';
+ return s<60?'just now':s<3600?Math.floor(s/60)+' min ago':s<86400?Math.floor(s/3600)+' h ago':Math.floor(s/86400)+' d ago';
+}
+function pcCard(pc,now){
+ const online=pc.status==='online',seen=online?'':ago(pc.last_seen,now);
+ const label=online?'online':pcTrouble(pc.status),st=pc.stats||{};
+ return `<span class=pc-name><i class="pc-dot ${online?'online':pc.status==='offline'?'':'bad'}" role=img aria-label="${esc(label)}"></i><span title="${esc(pc.name)}">${esc(pc.name)}</span></span>`
+  +(online?[['CPU','cpu_pct'],['RAM','ram_pct'],['Disk','disk_pct']].map(([name,key])=>{
+    const pct=Number.isFinite(st[key])?Math.max(0,Math.min(100,st[key])):null;
+    return `<span class=pc-stat><span>${name}</span>${meter(pct)}<span>${pct==null?'–':Math.round(pct)+'%'}</span></span>`}).join('')
+   :`<span class=off>${esc(label)}</span>${seen?`<span class=off>last seen ${seen}</span>`:''}`)
+  +(online&&Number.isInteger(pc.new_ports)&&pc.new_ports>0?`<span class=pc-new>${pc.new_ports} new</span>`:'');
+}
+/* Keep only well-formed fields of another PC's reply, so the table code can
+   treat its rows like this PC's own. */
+function cleanMember(d){
+ const ports=v=>Array.isArray(v)?v.filter(p=>Number.isInteger(p)&&p>=0&&p<=65535):[];
+ const text=v=>typeof v==='string'?v:undefined,number=v=>Number.isFinite(v)?v:null;
+ const services=d.services.map(s=>({name:text(s.name)??'unknown',process:text(s.process),cmd:text(s.cmd),
+  pid:/^[0-9]{1,10}$/.test(s.pid)?String(s.pid):'?',rss:number(s.rss),
+  ports:ports(s.ports),links:ports(s.links),new:ports(s.new)}));
+ const stats={uptime:text(d.stats.uptime)??'–'};
+ for(const k of ['cpu_pct','ram_used','ram_total','ram_pct','disk_pct','disk_free','load1','net_down','net_up','conns'])
+  stats[k]=number(d.stats[k]);
+ return {services,stats,total:number(d.total)??0,hub:d.hub};
+}
+/* The answer to a kill in words: plain text from this PC, JSON for another one. */
+function killMessage(status,text,name){
+ let d=text;
+ try{d=JSON.parse(text)}catch(e){}
+ if(typeof d?.result==='string')return (name?name+': ':'')+d.result;
+ if(typeof d?.error==='string'&&d.error)return d.error;
+ if(status===403)return 'You are signed out. Reload the page and enter your PIN.';
+ return status===200&&text?(name?name+': ':'')+text:'The kill request failed.';
+}
+/* end of the card code that test_fleet_cards.cjs runs */
+const fleetBox=document.querySelector('#fleet'),pcsBox=document.querySelector('#pcs'),svcFold=document.querySelector('#svc-fold'),
+ pcList=document.querySelector('#pc-list'),hubList=document.querySelector('#hub-list');
+let fleet=[],selectedPc='local',mayKill=true,fleetTurn=0,fleetBusy=false,pcTurn=0,killNote='',killNoteEnds=0,listNote='';
+/* A kill's answer stays readable for a while instead of going with the next poll. */
+function showMsg(){
+ document.querySelector('#msg').textContent=[Date.now()<killNoteEnds?killNote:'',listNote].filter(Boolean).join(' · ');
+}
+function noteKill(text,ms){killNote=text;killNoteEnds=Date.now()+ms;showMsg()}
+const pcBase=()=>selectedPc==='local'?'':'/api/fleet/'+selectedPc;
+const pcById=id=>fleet.find(pc=>pc.id===id);
+async function loadFleet(force){
+ if(fleetBusy&&!force)return;
+ const turn=++fleetTurn,controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
+ fleetBusy=true;
+ try{
+  const r=await fetch('/api/fleet',{cache:'no-store',signal:controller.signal});
+  const d=await r.json();
+  if(r.ok&&turn===fleetTurn&&Array.isArray(d.pcs))renderFleet(d.pcs);
+ }catch(e){/* keep the last cards; the next poll tries again */}
+ finally{clearTimeout(timer);if(turn===fleetTurn)fleetBusy=false}
+}
+function renderFleet(pcs){
+ fleet=pcs;
+ fleetBox.hidden=!pcs.length;
+ const now=pcs[0]?.last_seen,old=new Map([...pcsBox.children].map(el=>[el.dataset.pc,el]));
+ /* update cards in place: replacing them would drop a tap, the focus or a swipe */
+ pcs.forEach((pc,i)=>{
+  let el=old.get(pc.id);old.delete(pc.id);
+  if(!el){el=document.createElement('button');el.type='button';el.className='pc';el.dataset.pc=pc.id}
+  const html=pcCard(pc,now);
+  if(el._html!==html)el.innerHTML=el._html=html;
+  if(pcsBox.children[i]!==el)pcsBox.insertBefore(el,pcsBox.children[i]||null);
+ });
+ old.forEach(el=>el.remove());
+ const members=pcs.filter(pc=>!pc.local);
+ document.querySelector('#pcs-setting').hidden=!members.length;
+ const list=members.map(pc=>`<li><span>${esc(pc.name)}</span>
+  <button type=button data-rename="${esc(pc.id)}" aria-label="Rename ${esc(pc.name)}">rename</button>
+  <button type=button data-remove="${esc(pc.id)}" aria-label="Remove ${esc(pc.name)}">remove</button></li>`).join('');
+ if(pcList._html!==list)pcList.innerHTML=pcList._html=list;
+ if(selectedPc!=='local'&&!pcById(selectedPc))selectPc('local');   // removed, maybe in another browser
+ else markPc();
+}
+function markPc(){
+ for(const el of pcsBox.children)el.setAttribute('aria-pressed',el.dataset.pc===selectedPc);
+ const title=selectedPc==='local'?'Services':'Services on '+pcById(selectedPc).name;
+ if(svcFold.textContent!==title){svcFold.textContent=title;svcFold.setAttribute('aria-label',title)}
+}
+/* An empty page for a PC that is not read yet: never the last PC's rows under a new name. */
+function clearPc(message){
+ mayKill=selectedPc==='local';serviceRows=[];tb.innerHTML='';cells={};
+ renderButtonSettings();renderServices();
+ document.querySelector('#no-services').hidden=true;
+ document.querySelector('#stats').textContent=message;
+ listNote='';showMsg();
+}
+function selectPc(id){
+ if(id===selectedPc)return;
+ selectedPc=id;pcTurn++;
+ refreshAbort?.abort();pendingRefresh=null;
+ markPc();
+ gpuData=gpuHtml=null;
+ clearPc('Reading '+pcById(id)?.name+'…');
+ showAddons(id==='local'?ADDONS:[]);
+ refresh();
+}
+pcsBox.addEventListener('click',e=>{const el=e.target.closest('.pc');if(el)selectPc(el.dataset.pc)});
+let pendingRefresh,refreshAbort;
 function refresh(){
+ loadFleet();
  if(!mobile.matches)return readServices();
  // A pull and a scheduled poll can share a read. Bound the wait if the phone loses its connection.
  if(pendingRefresh)return pendingRefresh;
- const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);
- pendingRefresh=readServices(controller.signal).catch(()=>false).finally(()=>{
+ const controller=refreshAbort=new AbortController(),timer=setTimeout(()=>controller.abort(),25000);
+ const read=pendingRefresh=readServices(controller.signal).catch(()=>false).finally(()=>{
   clearTimeout(timer);
-  pendingRefresh=null;
+  if(pendingRefresh===read)pendingRefresh=null;   // another PC may have been selected since
  });
- return pendingRefresh;
+ return read;
 }
-async function readServices(signal){
+async function readServices(signal,base=pcBase()){
+ const turn=pcTurn;
  const h=document.documentElement;h.classList.add('io');setTimeout(()=>h.classList.remove('io'),200);
- const preferenceRead=pendingPreferenceWrites?null:++preferenceReadId;
- const r=await fetch('/api/services',{cache:'no-store',signal});
- if(!r.ok)return false;
- const d=await r.json();
- if(preferenceRead===preferenceReadId)syncPreferences(d);
+ const preferenceRead=base||pendingPreferenceWrites?null:++preferenceReadId;
+ const r=await fetch(base?base+'/services':'/api/services',{cache:'no-store',signal});
+ if(!r.ok){
+  if(base){
+   const problem=await r.json().catch(()=>({}));
+   // 404: removed from this hub, which the next fleet read shows
+   if(turn===pcTurn&&r.status===502){clearPc(pcById(selectedPc).name+': '+pcTrouble(problem.kind));showAddons([])}
+  }
+  return false;
+ }
+ let d=await r.json();
+ if(turn!==pcTurn)return false;
+ if(base){
+  d=cleanMember(d);
+  mayKill=d.hub.allow_kill===true;
+  renderButtonSettings();
+  showAddons(d.hub.addons);
+ }else if(preferenceRead===preferenceReadId)syncPreferences(d);
  const st=d.stats,sb=document.querySelector('#stats');
  const gpuEls=[...sb.querySelectorAll('.gpu-chip')],
   prev=[...sb.querySelectorAll('.meter i')].filter(i=>!i.closest('.gpu-chip')).map(i=>i.style.width);
@@ -3499,13 +4479,13 @@ async function readServices(signal){
     animations up where a shared clock says they are, instead of restarting */
  const ph=-(performance.now()%315000)/1000+'s';sb.style.setProperty('--ph',ph);
  sb.innerHTML=
-  `<span>CPU <b style="--w:4">${st.cpu_pct}%</b>${meter(st.cpu_pct)}</span>`+
-  `<span>RAM <b style="--w:9">${st.ram_used}/${st.ram_total}G</b> <b style="--w:3">${st.ram_pct}%</b>${meter(st.ram_pct)}</span>`+
-  `<span>DISK <b style="--w:3">${st.disk_pct}%</b>${meter(st.disk_pct)}</span>`+
-  `<span>free <b style="--w:4">${st.disk_free}G</b></span>`+
-  `<span>load <b style="--w:4">${st.load1}</b></span><span>up <b>${st.uptime}</b></span>`+
+  `<span>CPU <b style="--w:4">${st.cpu_pct??'–'}%</b>${meter(st.cpu_pct)}</span>`+
+  `<span>RAM <b style="--w:9">${st.ram_used??'–'}/${st.ram_total??'–'}G</b> <b style="--w:3">${st.ram_pct??'–'}%</b>${meter(st.ram_pct)}</span>`+
+  `<span>DISK <b style="--w:3">${st.disk_pct??'–'}%</b>${meter(st.disk_pct)}</span>`+
+  `<span>free <b style="--w:4">${st.disk_free??'–'}G</b></span>`+
+  `<span>load <b style="--w:4">${st.load1??'–'}</b></span><span>up <b>${esc(st.uptime)}</b></span>`+
   `<span>NET in <b style="--w:7">${rate(st.net_down)}</b> out <b style="--w:7">${rate(st.net_up)}</b></span>`+
-  `<span>conns <b style="--w:3">${st.conns}</b></span>`;
+  `<span>conns <b style="--w:3">${st.conns??'–'}</b></span>`;
  /* skins whose meters transition (molten) ooze from the last poll's % instead of snapping */
  const mi=[...sb.querySelectorAll('.meter i')];
  if(prev.length===mi.length){const to=mi.map(i=>i.style.width);mi.forEach((i,k)=>i.style.width=prev[k]);
@@ -3517,14 +4497,16 @@ async function readServices(signal){
   serviceRows=d.services;
   tb.style.setProperty('--ph',ph);
   renderServices(true);
-  document.querySelector('#msg').textContent=d.services.length+' services, '
+  listNote=d.services.length+' services, '
    +(d.total/1024).toFixed(1)+' GB RAM — updated '+new Date().toLocaleTimeString();
+  showMsg();
   loadGpu();
   return true;
  }
  function servicePorts(s){
+  const host=selectedPc==='local'?location.hostname:pcById(selectedPc)?.host;
   return s.ports.map(p=>{
-   const t=(s.links||[]).includes(p)?`<a href="http://${location.hostname}:${p}/" target=_blank rel=noopener>${p}</a>`:p;
+   const t=host&&(s.links||[]).includes(p)?`<a href="http://${esc(host)}:${p}/" target=_blank rel=noopener>${p}</a>`:p;
    return s.new&&s.new.includes(p)?t+'<span class="badge">new</span>':t;
   }).join(', ');
  }
@@ -3535,7 +4517,7 @@ async function readServices(signal){
   list.hidden=rows.size===0;
   list.innerHTML=[...rows].map(([key,s])=>`<li>
    <span>${esc(s.name)} <small>${servicePorts(s)}${s.stopped?' · Not listening':''}</small></span>
-   ${visibilityButton(s,key,'Unhide')}</li>`).join('');
+   ${selectedPc==='local'?visibilityButton(s,key,'Unhide'):''}</li>`).join('');
  }
  function renderServices(animate=false){
   const active=document.activeElement;
@@ -3544,10 +4526,12 @@ async function readServices(signal){
   const gone=animate&&(fx==='tet'||fx==='ufo'||fx==='wax'||fx==='felt');
   /* tetromino/saucer/molten/felt: remember each row's pid and height so a vanished one can clear */
   const old=gone?[...tb.rows].map(r=>[r.dataset.pid,r.offsetHeight]):[];
-  const system=new Map(),hidden=new Map();
+  /* Hidden services are a preference of this PC's own list */
+  const system=new Map(),hidden=new Map(),own=selectedPc==='local',choices=own?serviceVisibility:new Map();
+  hiddenGroup.hidden=!own;
   tb.innerHTML='';cells={};let fresh=0;
   for(const s of serviceRows){
-   const key=serviceKey(s),choice=serviceVisibility.get(key),sys=SYSTEM_PROCESSES.has(processName(s));
+   const key=serviceKey(s),choice=choices.get(key),sys=SYSTEM_PROCESSES.has(processName(s));
    if(choice&&choice!==true){hidden.set(key,s);continue}
    if(sys&&choice!==true){system.set(key,s);continue}
    const tr=document.createElement('tr');
@@ -3556,8 +4540,8 @@ async function readServices(signal){
    const protectedService=sys||PROTECTED_NAMES.some(name=>s.name.includes(name));
    tr.classList.toggle('service-system',protectedService);
    tr.innerHTML=`<td title="${esc('pid '+s.pid+(s.cmd?'\\n'+s.cmd:''))}">${esc(s.name)}</td><td class=mem>${s.rss?s.rss.toFixed(0)+' MB':'-'}</td>
-    <td>${servicePorts(s)}</td><td><div class=service-actions>${visibilityButton(s,key,'Hide')}
-    ${protectedService?'':`<button type=button data-p="${s.ports[0]}" data-pid="${s.pid}" data-n="${esc(s.name+' (pid '+s.pid+')')}">kill</button>`}</div></td>`;
+    <td>${servicePorts(s)}</td><td><div class=service-actions>${own?visibilityButton(s,key,'Hide'):''}
+    ${protectedService||!mayKill||(!own&&(s.pid==='?'||!s.ports.length))?'':`<button type=button data-p="${s.ports[0]}" data-pid="${s.pid}" data-n="${esc(s.name+' (pid '+s.pid+')')}">kill</button>`}</div></td>`;
    [...tr.cells].slice(0,3).forEach((td,i)=>{
     const k=s.pid+'.'+i,oldCell=was[k]||{t:'',h:''},html=td.innerHTML;
     cells[k]={t:td.textContent,h:html};
@@ -3567,7 +4551,7 @@ async function readServices(signal){
    tb.appendChild(tr);
   }
   document.querySelector('#no-services').hidden=tb.rows.length>0;
-  for(const [key,saved] of serviceVisibility){
+  for(const [key,saved] of choices){
    if(saved!==true&&!hidden.has(key))hidden.set(key,{...saved,stopped:true});
   }
   renderServiceGroup(systemGroup,system);
@@ -3689,7 +4673,7 @@ async function apiJson(url,options){
   else{startupState.textContent=data.startup&&data.startup.error||'Startup setting unavailable';startupToggle.hidden=true;}}
  catch(e){settingsMessage(e.message,true)}}
 function openPicker(o){tpanel.hidden=!o;tchip.setAttribute('aria-expanded',o);if(o)openSettings(false)}
-function openSettings(o){spanel.hidden=!o;schip.setAttribute('aria-expanded',o);if(o){openPicker(false);renderButtonSettings();loadSettings()}}
+function openSettings(o){spanel.hidden=!o;schip.setAttribute('aria-expanded',o);if(o){openPicker(false);renderButtonSettings();loadSettings();loadHubs()}}
 tchip.onclick=()=>openPicker(tpanel.hidden);
 schip.onclick=()=>openSettings(spanel.hidden);
  startupToggle.onclick=async()=>{
@@ -3717,6 +4701,91 @@ pinForm.onsubmit=async e=>{e.preventDefault();settingsMessage('');
    body:JSON.stringify({current_pin:current,new_pin:next,confirm_pin:confirmPin})});
   pinForm.reset();settingsMessage('PIN changed. Returning to login…');setTimeout(()=>location.reload(),900);}
  catch(e){submit.disabled=false;settingsMessage(e.message,true)}};
+/* pairing: this PC as a hub (Add a PC) and as a PC that a hub can see */
+const pcForm=document.querySelector('#pc-form'),pairStart=document.querySelector('#pair-start'),pairOpen=document.querySelector('#pair-open'),
+ pairCode=document.querySelector('#pair-code'),pairLeft=document.querySelector('#pair-left');
+const postJson=(url,data={})=>apiJson(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+function hint(id,message,error=false){const el=document.querySelector(id);el.textContent=message;el.classList.toggle('err',error)}
+function pairingError(message,address){
+ return {unreachable:`Can’t reach ${address}.`,'not pairing':'That PC isn’t waiting for a hub. Open its Settings and tap “Let a hub see this PC” first.',
+  'wrong code':'Code doesn’t match. After three wrong tries the other PC needs a new code.','already added':'That PC is already on this hub.',
+  'invalid address':'That isn’t an address. Use a name or IP, like office-pc or 192.168.1.20:6310.'}[message]||message;
+}
+pcForm.onsubmit=async e=>{e.preventDefault();
+ const address=document.querySelector('#pc-address').value.trim(),code=document.querySelector('#pc-code').value,submit=pcForm.querySelector('button');
+ submit.disabled=true;hint('#pc-msg','Pairing…');
+ try{const pc=await postJson('/api/fleet/add',{address,code});
+  pcForm.reset();hint('#pc-msg',pc.name+' added.');loadFleet(true)}
+ catch(e){hint('#pc-msg',pairingError(e.message,address),true)}
+ finally{submit.disabled=false}};
+pcList.onclick=async e=>{
+ const button=e.target.closest('button');if(!button)return;
+ const id=button.dataset.rename||button.dataset.remove,name=pcById(id)?.name;if(!name)return;
+ try{
+  if(button.dataset.rename){
+   const next=prompt('Name for '+name+' on this hub',name);if(next==null||next.trim()===name)return;
+   button.disabled=true;await postJson('/api/fleet/rename',{id,name:next});hint('#pc-msg','Renamed.');
+  }else{
+   if(!confirm('Remove '+name+' from this hub?'))return;
+   button.disabled=true;const done=await postJson('/api/fleet/remove',{id});
+   hint('#pc-msg',done.member_told?name+' removed.':name+' removed here, but it couldn’t be told. Remove this hub in its Settings too.');
+  }
+  loadFleet(true);
+ }catch(e){button.disabled=false;hint('#pc-msg',e.message,true)}};
+let hubs=[],pairTimer,pairEnds=0;
+async function loadHubs(){
+ try{const d=await apiJson('/api/hubs',{cache:'no-store'});
+  if(!Array.isArray(d.hubs))return;
+  hubs=d.hubs;
+  document.querySelector('#hubs-setting').hidden=!hubs.length;
+  hubList.innerHTML=hubs.map(h=>`<li><span>${esc(h.name)}<small>${h.last_seen?'last seen '+ago(h.last_seen,new Date()):'not seen yet'}</small></span>
+   <button type=button role=switch data-allow="${esc(h.hub_id)}" aria-checked=${h.allow_kill===true} aria-label="Allow kill from ${esc(h.name)}">Allow kill: ${h.allow_kill===true?'On':'Off'}</button>
+   <button type=button data-hub="${esc(h.hub_id)}" aria-label="Remove ${esc(h.name)}">remove</button></li>`).join('');
+  /* The code is shown once. After a reload the window can only be replaced or closed. */
+  if(!pairEnds){pairOpen.hidden=!d.pairing?.open;pairCode.hidden=true;pairLeft.textContent='A code is still active.'}
+  return d;
+ }catch(e){hint('#hub-msg',e.message,true)}}
+hubList.onclick=async e=>{
+ const button=e.target.closest('button'),hub=button&&hubs.find(h=>h.hub_id===(button.dataset.hub||button.dataset.allow));
+ if(!hub)return;
+ if(button.dataset.allow){
+  button.disabled=true;
+  try{const {allow_kill}=await postJson('/api/hubs/kill',{hub_id:hub.hub_id,allow:hub.allow_kill!==true});
+   hint('#hub-msg',hub.name+(allow_kill?' can now stop services on this PC.':' can’t stop anything on this PC.'));await loadHubs()}
+  catch(e){button.disabled=false;hint('#hub-msg',e.message,true)}
+  return;
+ }
+ if(!confirm('Stop '+hub.name+' from seeing this PC?'))return;
+ button.disabled=true;
+ try{await postJson('/api/hubs/remove',{hub_id:hub.hub_id});hint('#hub-msg',hub.name+' removed.');loadHubs()}
+ catch(e){button.disabled=false;hint('#hub-msg',e.message,true)}};
+function endPairing(message,error){
+ clearTimeout(pairTimer);pairEnds=0;pairOpen.hidden=true;pairCode.textContent='';pairStart.textContent='show a code';hint('#hub-msg',message,error)}
+async function pairTick(before,tick=1){
+ const turn=pairEnds,left=Math.ceil((pairEnds-Date.now())/1000);
+ if(left<=0)return endPairing('The code expired.');
+ pairLeft.textContent=`${Math.floor(left/60)}:${String(left%60).padStart(2,'0')} left`;
+ if(tick%3===0&&!document.hidden){
+  const d=await loadHubs();
+  if(turn!==pairEnds)return;   // cancelled or replaced while reading
+  if(d&&!d.pairing.open){
+   const hub=d.hubs.find(h=>!before.has(h.hub_id+h.added));
+   return hub?endPairing(hub.name+' can now see this PC.'):endPairing('That code no longer works. Show a new one.',true);
+  }
+ }
+ pairTimer=setTimeout(pairTick,1000,before,tick+1);
+}
+pairStart.onclick=async()=>{
+ pairStart.disabled=true;hint('#hub-msg','');
+ try{await loadHubs();
+  const before=new Set(hubs.map(h=>h.hub_id+h.added)),d=await postJson('/api/pair/start');
+  clearTimeout(pairTimer);pairEnds=Date.now()+d.expires_in*1000;
+  pairCode.textContent=d.code;pairCode.hidden=pairOpen.hidden=false;pairStart.textContent='show a new code';
+  pairTick(before)}
+ catch(e){hint('#hub-msg',e.message,true)}
+ finally{pairStart.disabled=false}};
+document.querySelector('#pair-cancel').onclick=async()=>{
+ try{await postJson('/api/pair/cancel');endPairing('')}catch(e){hint('#hub-msg',e.message,true)}};
 document.addEventListener('click',e=>{
  if(!tpanel.hidden&&!e.target.closest('#theme'))openPicker(false);
  if(!spanel.hidden&&!e.target.closest('#spanel')&&!e.target.closest('#schip'))openSettings(false)});
@@ -3734,7 +4803,7 @@ if(!hasSharedTheme){
 function fmtLeft(s){if(s==null)return'';const h=Math.floor(s/3600),m=Math.floor(s%3600/60);
  if(s>=86400)return Math.floor(s/86400)+'d '+h%24+'h';
  return h?h+'h '+m+'m':m+'m'}
-function fmtTok(n){n=n||0;return n>999999?(n/1e6).toFixed(1)+'M':n>999?(n/1e3).toFixed(0)+'K':''+n}
+function fmtTok(n){n=Number(n)||0;return n>999999?(n/1e6).toFixed(1)+'M':n>999?(n/1e3).toFixed(0)+'K':''+n}
 function needleVisible(p){
  if(p.hidden)return false;
  // Needle keeps setup failures in the snapshot but only shows connected accounts in Usage.
@@ -3751,7 +4820,7 @@ const CARD_RENDER={needle:(box,d)=>{
   if(!p.ok)return`<div style="margin:.3rem 0"><b>${esc(p.name)}</b> <span style="color:var(--dim)">— ${esc(p.error||'unavailable')}</span></div>`;
   const staleWarn=p.stale?` <span style="color:var(--kill)">⚠ ${esc(p.error||'stale data — refresh failed')}</span>`:'';
   if(p.tally){const t=p.tally;
-   const models=(t.top_models||[]).map(m=>`<div style="padding-left:1rem;color:var(--dim)">${esc(m.model)}: ${m.tokens>999999?(m.tokens/1e6).toFixed(1)+'M':m.tokens>999?(m.tokens/1e3).toFixed(0)+'K':m.tokens} tok</div>`).join('');
+   const models=(t.top_models||[]).map(m=>`<div style="padding-left:1rem;color:var(--dim)">${esc(m.model)}: ${fmtTok(m.tokens)} tok</div>`).join('');
    return`<div style="margin:.3rem 0"><b>${esc(p.name)}</b>${staleWarn}`+
     `<div style="padding-left:1rem;color:var(--dim)">Today ${fmtTok(t.today)} · Week ${fmtTok(t.week)} · All ${fmtTok(t.all_time)}</div>`+models+`</div>`}
   if(p.balance){const b=p.balance,label=esc(b.label||'Balance');
@@ -3777,13 +4846,13 @@ docker:(box,d)=>{
  box.innerHTML=d.containers.map(c=>`<div style="margin:.3rem 0"><b>${esc(c.Name)}</b>`
   +` <span style="color:var(--dim)">${esc(c.CPUPerc)} CPU · ${esc(c.MemUsage)}`
   +`${c.State&&c.State!=='running'?' · <span style="color:var(--kill)">'+esc(c.State)+'</span>':''}</span></div>`).join('');}};
-async function loadAddon(name,live){
- const btn=document.querySelector('#addon-'+name+' button');
+async function loadAddon(name,live,base=pcBase()){
+ /* another PC's cards replace these elements, so a late reply lands nowhere */
+ const btn=document.querySelector('#addon-'+name+' button'),card=document.querySelector('#addon-'+name+' .card');
  if(btn){btn.disabled=true;btn.textContent=live?'…':'refresh';}
- try{const r=await fetch('/api/addon/'+name+(live?'?live=1':''));
-  (CARD_RENDER[name]||((b,d)=>b.textContent=JSON.stringify(d)))(
-   document.querySelector('#addon-'+name+' .card'),await r.json());}
- catch(e){document.querySelector('#addon-'+name+' .card').textContent='error: '+(e&&e.message?e.message:e)}
+ try{const r=await fetch((base||'/api')+'/addon/'+name+(live&&!base?'?live=1':''));
+  (Object.hasOwn(CARD_RENDER,name)?CARD_RENDER[name]:(b,d)=>b.textContent=JSON.stringify(d))(card,await r.json());}
+ catch(e){card.textContent='error: '+(e&&e.message?e.message:e)}
  if(btn){btn.disabled=false;btn.textContent='refresh';}}
 /* GPU readings are machine stats like CPU/RAM, so they render as
    chips at the end of the stats bar instead of a card; refreshed on
@@ -3794,16 +4863,19 @@ function gpuChip(d){
  const many=d.gpus.length>1;
  return d.gpus.map(g=>{
   const vpct=(g.mem_used!=null&&g.mem_total)?Math.min(g.mem_used/g.mem_total*100,100):null;
-  return`<span class=gpu-chip>GPU${many?g.index+1:''} `
+  return`<span class=gpu-chip>GPU${many?esc(Number(g.index)+1):''} `
    +(g.util!=null?`<b style="--w:3">${Math.round(g.util)}%</b>${meter(g.util)} · `:'')
    +(g.temp!=null?`${Math.round(g.temp)}°C · `:'')
    +(g.mem_used!=null&&g.mem_total!=null?`<b style="--w:9">${(g.mem_used/1024).toFixed(1)}/${(g.mem_total/1024).toFixed(0)}G</b> `
     +(vpct!=null?`<b style="--w:3">${Math.round(vpct)}%</b>${meter(vpct)}`:''):'')
    +'</span>'}).join('')}
-async function loadGpu(){
- if(!ADDONS.includes('gpu'))return;
+async function loadGpu(base=pcBase()){
+ if(!addonNames.includes('gpu'))return;
+ const turn=pcTurn;let data;
  /* on failure leave the previous chips in place (stale beats blinking out) */
- try{const r=await fetch('/api/addon/gpu');if(!r.ok)return;gpuData=await r.json()}catch(e){return}
+ try{const r=await fetch((base||'/api')+'/addon/gpu');if(!r.ok)return;data=await r.json()}catch(e){return}
+ if(turn!==pcTurn)return;
+ gpuData=data;
  if(!gpuData||gpuData.error||!Array.isArray(gpuData.gpus)||!gpuData.gpus.length)return;
  const html=gpuChip(gpuData);
  if(html===gpuHtml)return; /* compare rendered strings: outerHTML quoting never matches the template */
@@ -3815,21 +4887,39 @@ async function loadGpu(){
    services table; GPU lives in the stats bar (loadGpu). Needle is pinned
    first (its margin assumes it leads); the server sends the rest sorted. */
 const TOP_ORDER=['needle','docker'];
-for(const name of [...TOP_ORDER.filter(n=>ADDONS.includes(n)),
-                    ...ADDONS.filter(n=>!TOP_ORDER.includes(n)&&n!=='gpu')]){
+let addonNames=[];
+function showAddons(names){
+ if(names.join()===addonNames.join())return;
+ addonNames=names;
+ document.querySelector('#addons-top').innerHTML=document.querySelector('#addons').innerHTML='';
+ for(const name of [...TOP_ORDER.filter(n=>names.includes(n)),
+                    ...names.filter(n=>!TOP_ORDER.includes(n)&&n!=='gpu')]){
  const top=TOP_ORDER.includes(name),wrap=document.createElement('div');wrap.id='addon-'+name;
  wrap.innerHTML=`<h2 style="font-size:.95rem;color:var(--accent);margin:${name==='needle'?'0 0 .4rem':top?'.6rem 0 .4rem':'1.6rem 0 .4rem'}"><span class=fold style="cursor:pointer">${name==='needle'?'AI usage':name}</span>
   <button style="background:var(--killbg);color:var(--accent);border-color:var(--accent);font-size:.75rem;padding:.1rem .5rem">refresh</button></h2>
   <div class=card style="font-size:.85rem"></div>`;
  foldable(wrap.querySelector('.fold'),wrap.querySelector('.card'),'pp_fold_'+name);
  wrap.querySelector('button').onclick=()=>loadAddon(name,true);
+ wrap.querySelector('button').hidden=selectedPc!=='local';   // no live reads on other PCs
  document.querySelector(top?'#addons-top':'#addons').appendChild(wrap);
- loadAddon(name,false);}
+ loadAddon(name,false);}}
+/* the same card reads as page load; a live refresh in progress is left alone */
+function reloadAddons(){
+ for(const name of addonNames)
+  if(name!=='gpu'&&!document.querySelector('#addon-'+name+' button').disabled)loadAddon(name,false);
+}
+showAddons(ADDONS);
 document.addEventListener('click',async e=>{
  const b=e.target.closest('button[data-p]');if(!b)return;
- if(!confirm('kill '+b.dataset.n+' on port '+b.dataset.p+'?'))return;
-  const r=await fetch('/api/kill',{method:'POST',body:JSON.stringify({port:b.dataset.p,pid:b.dataset.pid})});
- document.querySelector('#msg').textContent=await r.text();
+ /* A row belongs to the selected PC: its kill must never reach this one. */
+ const base=pcBase(),name=pcById(selectedPc)?.name,where=base?' on '+name:'';
+ if(!confirm('kill '+b.dataset.n+' on port '+b.dataset.p+where+'?'))return;
+ b.disabled=true;noteKill('Stopping '+b.dataset.n+where+'…',60000);
+ try{
+  const r=await fetch(base?base+'/kill':'/api/kill',{...(base&&{headers:{'Content-Type':'application/json'}}),method:'POST',body:JSON.stringify({port:b.dataset.p,pid:b.dataset.pid})});
+  noteKill(killMessage(r.status,await r.text(),name),10000);
+ }catch(e){noteKill('No answer. The service may have been stopped.',10000)}
+ b.disabled=false;
  setTimeout(refresh,1500);});
 function enablePullToRefresh(){
  if(!mobile.matches)return;
@@ -3909,10 +4999,7 @@ function enablePullToRefresh(){
   refreshing=true;
   show('loading',72,'Refreshing…');
   try{
-   // Use the same card reads as page load. Leave any live refresh in progress alone.
-   for(const name of ADDONS){
-    if(name!=='gpu'&&!document.querySelector('#addon-'+name+' button').disabled)loadAddon(name,false);
-   }
+   reloadAddons();
    if(await refresh()&&!document.hidden){
     show('done',72,'Refresh complete');
     await new Promise(resolve=>setTimeout(resolve,250));
@@ -3965,6 +5052,21 @@ LOGIN_PAGE = (LOGIN_TMPL.replace("__ICON__", ICON_HEAD).replace("__HOST__", HOST
               .replace("__THEMES__", THEMES_JS).replace("__FX__", FX_CSS)
               .replace("__TOKYO_SCENE__", TOKYO_SCENE))
 
+_stats_lock = threading.Lock()
+_stats_sample = {"until": 0.0, "stats": None}
+
+
+def shared_stats():
+    """sys_stats(), shared for a second. CPU and network are measured since
+    the previous call, so two readers at the same moment (this page and its
+    fleet strip, or a hub) would leave the second one a uselessly short span."""
+    with _stats_lock:
+        if time.monotonic() >= _stats_sample["until"]:
+            _stats_sample["stats"] = sys_stats()
+            _stats_sample["until"] = time.monotonic() + 1
+        return _stats_sample["stats"]
+
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, code, body, ctype="text/html; charset=utf-8"):
         self.send_response(code)
@@ -4008,6 +5110,100 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("request must be an object")
         return data
 
+    def _json_request(self):
+        """The JSON object sent to a POST route, or None once refused. Asking
+        for the content type also blocks cross-site form posts."""
+        if self.headers.get_content_type() != "application/json":
+            self._drain_body()
+            self._send_json(415, {"error": "expected an application/json request"})
+            return None
+        try:
+            return self._read_json()
+        except ValueError:
+            self._send_json(400, {"error": "invalid request"})
+            return None
+
+    def _post_pairing(self):
+        """Pairing window, hub and fleet routes, behind the PIN cookie."""
+        req = self._json_request()
+        if req is None:
+            return
+        try:
+            if self.path == "/api/pair/start":
+                self._send_json(200, pair_start())
+            elif self.path == "/api/pair/cancel":
+                pair_cancel()
+                self._send_json(200, {"ok": True})
+            elif self.path == "/api/hubs/remove":
+                found = remove_hub(req.get("hub_id"))
+                self._send_json(200 if found else 404,
+                                {"ok": True} if found else {"error": "unknown hub"})
+            elif self.path == "/api/hubs/kill":
+                if not isinstance(req.get("allow"), bool):
+                    raise ValueError("allow must be true or false")
+                found = allow_hub_kill(req.get("hub_id"), req["allow"])
+                self._send_json(200 if found else 404,
+                                {"allow_kill": req["allow"]} if found
+                                else {"error": "unknown hub"})
+            elif self.path == "/api/fleet/add":
+                member = fleet_add(req.get("address"), req.get("code"))
+                self._send_json(200, {k: member[k] for k in ("id", "name", "address")})
+            elif self.path == "/api/fleet/remove":
+                told = fleet_remove(req.get("id"))
+                if told is None:
+                    self._send_json(404, {"error": "unknown PC"})
+                else:
+                    self._send_json(200, {"ok": True, "member_told": told})
+            else:
+                found = fleet_rename(req.get("id"), req.get("name"))
+                self._send_json(200 if found else 404,
+                                {"ok": True} if found else {"error": "unknown PC"})
+        except ValueError as ex:
+            self._send_json(400, {"error": str(ex)})
+        except (OSError, RuntimeError) as ex:
+            self._send_json(500, {"error": str(ex)})
+
+    def _hub_kill(self, hub):
+        """POST /api/kill with a hub key: JSON replies, and a line in the log."""
+        off = {"error": "remote kill is off", "kind": "kill_off"}
+        if hub.get("allow_kill") is not True:
+            self._drain_body()
+            self._send_json(403, off)
+            return
+        req = self._json_request()
+        if req is None:
+            return
+        target = kill_target(req)
+        if target is None:
+            self._send_json(400, {"error": "bad kill request"})
+            return
+        # Asked again: the body may have arrived long after the headers.
+        if not hub_may_kill(hub["hub_id"]):
+            self._send_json(403, off)
+            return
+        port, pid = target
+        try:
+            status, result = 200, kill_port(port, int(pid))
+        except Exception as ex:   # whatever happened, log it and answer
+            status, result = 500, f"kill failed: {ex}"
+        log_hub_kill(hub, port, pid, result)
+        self._send_json(status, {"result" if status == 200 else "error": result})
+
+    def _kill_on_member(self):
+        """POST /api/fleet/<id>/kill, behind the PIN cookie."""
+        req = self._json_request()
+        if req is None:
+            return
+        m = re.fullmatch(rf"/api/fleet/({MEMBER_ID})/kill", self.path)
+        member = find_member(m[1]) if m else None
+        target = kill_target(req)
+        if member is None:
+            self._send_json(404, {"error": "that PC is not on this hub"})
+        elif target is None:
+            self._send_json(400, {"error": "bad kill request"})
+        else:
+            self._send_json(*member_kill(member, *target))
+
     def do_HEAD(self):
         # iOS's home-screen icon fetcher probes with HEAD before GET; without
         # this it gets a 501 and falls back to the generic letter tile.
@@ -4036,6 +5232,25 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(ca_bytes)
             return
+        hub = check_hub_auth(self)
+        if isinstance(hub, int):
+            # A hub credential was presented and refused: no fallback.
+            self._send_json(hub, {"error": "hub key refused"})
+            return
+        if hub is not None:
+            # A valid hub key reaches only the two read routes; nothing else.
+            if self.path == "/api/services":
+                self._serve_services(hub=hub)
+            elif self.path.startswith("/api/addon/"):
+                name, _, query = self.path[len("/api/addon/"):].partition("?")
+                if name in ADDONS:
+                    self._serve_addon(name, query, hub=hub)
+                else:
+                    self._send(404, json.dumps({"error": "unknown add-on"}),
+                               "application/json")
+            else:
+                self._send_json(403, {"error": "not authorized"})
+            return
         if not check_auth(self):
             if self.path == "/api/update":
                 self._send_json(403, {"error": "not authorized"})
@@ -4045,18 +5260,18 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/" or self.path.startswith("/index"):
             self._send_dashboard(PAGE.replace("__ADDONS__", json.dumps(sorted(ADDONS))))
         elif self.path == "/api/services":
-            g = gather()
-            data = {"services": g, "total": sum(e["rss"] or 0 for e in g),
-                    "stats": sys_stats()}
-            try:
-                data["ui_preferences"] = read_ui_preferences()
-            except (OSError, RuntimeError):
-                data["ui_preferences_error"] = "Could not load dashboard preferences from the host."
-            self._send_json(200, data)
+            self._serve_services()
         elif self.path == "/api/settings":
             self._send_json(200, settings_snapshot())
         elif self.path == "/api/update":
             self._send_json(200, UPDATER.status())
+        elif self.path == "/api/hubs":
+            self._send_json(200, {"hubs": list_hubs(),
+                                  "pairing": pairing_state()})
+        elif self.path == "/api/fleet":
+            self._send_json(200, {"pcs": fleet_snapshot()})
+        elif self.path.startswith("/api/fleet/"):
+            self._serve_member()
         elif self.path.startswith("/api/addon/"):
             rest = self.path[len("/api/addon/"):]
             name, _, query = rest.partition("?")
@@ -4064,32 +5279,75 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(404, json.dumps({"error": "unknown add-on"}),
                            "application/json")
                 return
-            ad = ADDONS[name]
-            live = "live=1" in query
-            base = ad["cmd"] if isinstance(ad["cmd"], list) else [ad["cmd"]]
-            cmd = base + (ad["live"] if live else ad["cached"])
-            t_cached, t_live = ad["timeout"]
-            try:
-                r = subprocess.run(cmd, capture_output=True, text=True,
-                                   timeout=t_live if live else t_cached)
-                if r.returncode != 0:
-                    self._send(500, json.dumps(
-                        {"error": r.stderr.strip() or "add-on failed"}),
-                        "application/json")
-                    return
-                data = json.loads(r.stdout)
-                if IS_WIN and name == "needle" and isinstance(data.get("providers"), list):
-                    _apply_needle_tray_visibility(data["providers"])
-                data["_live"] = live
-                self._send(200, json.dumps(data), "application/json")
-            except subprocess.TimeoutExpired:
-                self._send(504, json.dumps({"error": "add-on timed out"}),
-                           "application/json")
-            except (json.JSONDecodeError, OSError) as ex:
-                self._send(500, json.dumps({"error": str(ex)}),
-                           "application/json")
+            self._serve_addon(name, query)
         else:
             self._send(404, "not found", "text/plain")
+
+    def _serve_services(self, hub=None):
+        """GET /api/services. With a hub key: no ui_preferences (that is the
+        member browser's own state) and a `hub` block instead."""
+        g = gather()
+        data = {"services": g, "total": sum(e["rss"] or 0 for e in g),
+                "stats": shared_stats()}
+        if hub is None:
+            try:
+                data["ui_preferences"] = read_ui_preferences()
+            except (OSError, RuntimeError):
+                data["ui_preferences_error"] = "Could not load dashboard preferences from the host."
+        else:
+            data["hub"] = {"allow_kill": hub.get("allow_kill") is True,
+                           "version": VERSION, "addons": sorted(ADDONS)}
+        self._send_json(200, data)
+
+    def _serve_member(self):
+        """GET /api/fleet/<id>/services and /api/fleet/<id>/addon/<name>."""
+        m = re.fullmatch(rf"/api/fleet/({MEMBER_ID})/"
+                         r"(?:services|addon/([A-Za-z0-9_-]{1,40}))", self.path)
+        member = find_member(m[1]) if m else None
+        if member is None:
+            self._send_json(404, {"error": "not found"})
+            return
+        try:
+            if m[2] is None:
+                self._send_json(200, member_services(member))
+                return
+            reply = member_addon(member, m[2])
+        except MemberError as ex:
+            self._send_json(502, {
+                "error": f"could not read {member['name']}", "kind": ex.kind})
+            return
+        if reply is None:
+            self._send_json(404, {"error": "unknown add-on"})
+        else:
+            self._send_json(*reply)
+
+    def _serve_addon(self, name, query, hub=None):
+        """GET /api/addon/<name>. With a hub key the cache is enough:
+        ?live=1 is ignored so hubs cannot trigger work on members."""
+        ad = ADDONS[name]
+        live = ("live=1" in query) and hub is None
+        base = ad["cmd"] if isinstance(ad["cmd"], list) else [ad["cmd"]]
+        cmd = base + (ad["live"] if live else ad["cached"])
+        t_cached, t_live = ad["timeout"]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True,
+                               timeout=t_live if live else t_cached)
+            if r.returncode != 0:
+                self._send(500, json.dumps(
+                    {"error": r.stderr.strip() or "add-on failed"}),
+                    "application/json")
+                return
+            data = json.loads(r.stdout)
+            if IS_WIN and name == "needle" and isinstance(data.get("providers"), list):
+                _apply_needle_tray_visibility(data["providers"])
+            data["_live"] = live
+            self._send(200, json.dumps(data), "application/json")
+        except subprocess.TimeoutExpired:
+            self._send(504, json.dumps({"error": "add-on timed out"}),
+                       "application/json")
+        except (json.JSONDecodeError, OSError) as ex:
+            self._send(500, json.dumps({"error": str(ex)}),
+                       "application/json")
 
     def do_POST(self):
         if self.path == "/api/login":
@@ -4116,9 +5374,52 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(1)  # slow down brute force
                 self._send(403, "wrong pin", "text/plain")
             return
+        if self.path == "/api/pair":
+            # Public by design: access is gated by the pairing window and the
+            # code proof, not by the PIN cookie (the hub has no session here).
+            req = self._json_request()
+            if req is None:
+                return
+            try:
+                result = pair_finish(req.get("hub_id"), req.get("hub_name"),
+                                     req.get("proof"))
+            except PairingError as ex:
+                codes = {"not pairing": 404, "wrong code": 403}
+                self._send_json(codes.get(str(ex), 400), {"error": str(ex)})
+                return
+            except (OSError, RuntimeError) as ex:
+                self._send_json(500, {"error": str(ex)})
+                return
+            self._send_json(200, result)
+            return
+        hub = check_hub_auth(self)
+        if isinstance(hub, dict) and self.path == "/api/kill":
+            self._hub_kill(hub)
+            return
+        if hub is not None:
+            # The only other POST a hub key opens is the hub unpairing itself.
+            self._drain_body()
+            if isinstance(hub, int) or self.path != "/api/hubs/forget":
+                self._send_json(hub if isinstance(hub, int) else 403,
+                                {"error": "not authorized"})
+                return
+            try:
+                remove_hub(hub["hub_id"])
+                self._send_json(200, {"ok": True})
+            except (OSError, RuntimeError) as ex:
+                self._send_json(500, {"error": str(ex)})
+            return
         if not check_auth(self):
             self._drain_body()
             self._send(403, "not authorized", "text/plain")
+            return
+        if self.path in ("/api/pair/start", "/api/pair/cancel",
+                         "/api/hubs/remove", "/api/hubs/kill", "/api/fleet/add",
+                         "/api/fleet/remove", "/api/fleet/rename"):
+            self._post_pairing()
+            return
+        if self.path.startswith("/api/fleet/"):
+            self._kill_on_member()
             return
         if self.path == "/api/settings/ui":
             if self.headers.get_content_type() != "application/json":
@@ -4231,15 +5532,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/kill":
             n = int(self.headers.get("Content-Length", 0))
             try:
-                req = json.loads(self.rfile.read(n).decode())
-                port = str(req["port"])
-                pid = str(req["pid"])
-            except (ValueError, KeyError, TypeError):
+                target = kill_target(json.loads(self.rfile.read(n).decode()))
+            except (ValueError, AttributeError):
+                target = None
+            if target is None:
                 self._send(400, "bad kill request", "text/plain")
                 return
-            if not port.isdigit() or not pid.isdigit():
-                self._send(400, "bad port", "text/plain")
-                return
+            port, pid = target
             self._send(200, kill_port(port, int(pid)), "text/plain")
         else:
             self._send(404, "not found", "text/plain")
@@ -4293,15 +5592,25 @@ def web():
         threading.Thread(target=UPDATER.update_on_startup, daemon=True).start()
     server.serve_forever()
 
-if __name__ == "__main__":
-    if len(sys.argv) >= 2:
-        if sys.argv[1] in ("-w", "--web"):
+def main(argv):
+    if len(argv) >= 2:
+        if argv[1] in ("-w", "--web"):
             web()
-        elif sys.argv[1] == "--set-pin":
+        elif argv[1] == "--set-pin":
             set_pin()
-        elif sys.argv[1] == "kill" and len(sys.argv) >= 3:
-            print(kill_port(sys.argv[2]))
+        elif argv[1] == "--pair" and len(argv) >= 4:
+            # pairing over SSH; the hub key stays out of the terminal
+            try:
+                member = fleet_add(argv[2], argv[3])
+            except (ValueError, OSError, RuntimeError) as ex:
+                raise SystemExit(f"pairing failed: {ex}")
+            print(json.dumps({k: member[k] for k in ("id", "name", "address")}))
+        elif argv[1] == "kill" and len(argv) >= 3:
+            print(kill_port(argv[2]))
         else:
             print(__doc__)
     else:
         print_table()
+
+if __name__ == "__main__":
+    main(sys.argv)

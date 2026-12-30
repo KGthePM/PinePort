@@ -24,6 +24,7 @@
 - **One page, every listener:** each service with its RAM, its ports and a kill button. Docker ports stop the container.
 - **Made for your phone:** a PIN-protected HTTPS dashboard you can open over your LAN or Tailscale.
 - **Live system stats:** CPU, RAM, disk, load, uptime and network, read straight from the system with no extra daemons.
+- **Several PCs on one page:** pair your other PCs with a short code and check them all from one dashboard.
 - **Spot newcomers:** ports that appeared in the last 24 hours get a `new` badge.
 - **Add-ons:** AI usage from [Needle](https://github.com/KGthePM/Needle), Docker container stats and NVIDIA GPU stats show up as cards when they're installed.
 - **Free and open source (MIT).**
@@ -115,6 +116,33 @@ updates whenever PinePort starts, even if nobody opens the dashboard. If the
 version check fails at startup, PinePort retries twice. On Windows, the
 switch sits below **Windows startup**; enable Windows startup as well if
 you want PinePort to launch and check for updates when you sign in.
+
+## Watch several PCs
+
+One PinePort can show your other PCs too. That one is the **hub**, and it is the
+only one you need to open on your phone. Install PinePort 0.21.0 or newer on
+every PC first. The hub must be able to reach the others on port 6310, over your
+LAN or a VPN such as Tailscale.
+
+1. On the PC you want to see, open **Settings → Let a hub see this PC** and tap
+   **show a code**. The code works once, for 10 minutes.
+2. On the hub, open **Settings → Add a PC**. Type the other PC's address and the
+   code, then tap **add PC**. If its name isn't found, use its IP address, such
+   as `192.168.1.20:6310`.
+3. **My PCs** appears at the top of the hub's page. Tap a card to see that PC's
+   services, stats and add-ons. Tap the hub's own card to go back.
+
+A hub can only look, until you let it do more. To stop services from the hub,
+open **Settings → Hubs that can see this PC** on the other PC and turn on
+**Allow kill** for that hub. The hub can then stop anything PinePort can stop
+there, including system services and PinePort itself. The last 200 remote kills
+are kept in `pineports-hub-log.json` on that PC.
+
+To unpair, tap **remove** on either PC. Changing a PIN does not unpair anything.
+Pairings are stored next to the PIN file. `pineports-fleet.json` on the hub holds
+the keys to your other PCs, so keep it private.
+
+Over SSH, `pineports --pair <address> <code>` on the hub does the same as step 2.
 
 ## HTTPS and the local CA
 

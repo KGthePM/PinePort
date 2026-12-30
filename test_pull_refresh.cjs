@@ -15,7 +15,7 @@ function page(matches) {
     querySelector: () => status
   };
   const context = {
-    document, mobile: {matches}, window: {scrollY: 0}, ADDONS: [],
+    document, mobile: {matches}, window: {scrollY: 0}, reloadAddons() {},
     setTimeout(fn) { fn(); }, clearTimeout() {},
     reads: 0, refresh() { context.reads++; return context.result; }
   };

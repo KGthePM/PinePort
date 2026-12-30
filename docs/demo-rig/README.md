@@ -24,6 +24,9 @@ cp /tmp/ppdemo/pineport-demo.gif /tmp/ppdemo/pineport-demo.mp4 ../
 strings ../pineport-demo.mp4 | grep -ci "$(hostname)"   # must be 0
 ```
 
+For screenshots of hub mode, `python3 stub.py --fleet` adds a "My PCs" strip with
+three made-up PCs. Leave it off for the recording above.
+
 Requirements: google-chrome, ffmpeg, `pip install websocket-client`.
 Bash on Windows users: run this from WSL or a Linux box; the recorder drives
 headless Chrome directly, so no display server is needed.

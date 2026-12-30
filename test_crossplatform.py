@@ -76,6 +76,7 @@ class NeedleUsage(unittest.TestCase):
              mock.patch.object(pp, "IS_WIN", True), \
              mock.patch.dict(pp.ADDONS, {"needle": addon}), \
              mock.patch.object(pp, "check_auth", return_value=True), \
+             mock.patch.object(pp, "check_hub_auth", return_value=None), \
              mock.patch.object(pp.subprocess, "run") as run:
             run.return_value = subprocess.CompletedProcess(
                 [], 0, stdout=json.dumps({"providers": providers}))
@@ -84,6 +85,9 @@ class NeedleUsage(unittest.TestCase):
                     json.dump({"windows": {"hidden_services": hidden},
                                "zai": {"api_key": "private"}}, f)
                 handler = mock.Mock(path="/api/addon/needle" + query)
+                # _serve_addon is a real Handler method now; bind it onto the
+                # mock so do_GET's routing still exercises the real code.
+                handler._serve_addon = pp.Handler._serve_addon.__get__(handler)
                 pp.Handler.do_GET(handler)
                 status, body, _ = handler._send.call_args.args
                 self.assertEqual(status, 200)
@@ -782,10 +786,12 @@ class WindowsStartupSettings(unittest.TestCase):
     def test_linux_snapshot_hides_startup(self):
         with mock.patch.object(pp, "IS_WIN", False), \
              mock.patch.object(pp, "update_supported", return_value=True), \
+             mock.patch.object(pp, "read_hubs", return_value={"hubs": []}), \
              mock.patch.object(pp, "auto_update_enabled", return_value=False):
             self.assertEqual(pp.settings_snapshot(), {
                 "windows": False, "startup": {"supported": False},
-                "auto_update": {"supported": True, "enabled": False}})
+                "auto_update": {"supported": True, "enabled": False},
+                "pairing": {"open": False, "expires_at": None}, "hubs": 0})
 
     def test_windows_startup_invokes_manager_action(self):
         completed = mock.MagicMock(returncode=0, stdout='{"enabled":true}\n',
@@ -810,13 +816,15 @@ class WindowsStartupSettings(unittest.TestCase):
     def test_windows_snapshot_preserves_error(self):
         with mock.patch.object(pp, "IS_WIN", True), \
              mock.patch.object(pp, "update_supported", return_value=True), \
+             mock.patch.object(pp, "read_hubs", return_value={"hubs": []}), \
              mock.patch.object(pp, "auto_update_enabled", return_value=True), \
              mock.patch.object(pp, "windows_startup",
                                side_effect=pp.StartupError("unavailable")):
             self.assertEqual(pp.settings_snapshot(), {
                 "windows": True,
                 "startup": {"supported": False, "error": "unavailable"},
-                "auto_update": {"supported": True, "enabled": True}})
+                "auto_update": {"supported": True, "enabled": True},
+                "pairing": {"open": False, "expires_at": None}, "hubs": 0})
 
 
 class NetStats(unittest.TestCase):
